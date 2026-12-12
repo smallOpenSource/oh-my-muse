@@ -1,12 +1,13 @@
-// pm-render.mjs: 5탭(진척도, 구현요건, workflow, 구성도, ADR)과 단일 HTML 스냅숏, workflow 배치와 구성도 자동 배치.
+// pm-render.mjs: 6탭(진척도, 구현요건, workflow, 구성도, ADR, WBS)과 단일 HTML 스냅숏, workflow 배치와 구성도 자동 배치.
 // 옛 진척도 서버의 클래스 이름과 DOM 구조를 그대로 둔다. 저장소 고유 값은 config.json 에서 읽는다.
-// 시각은 now 인자로만 받는다. CLI 하위 명령 export 도 여기서 맡는다.
+// 시각은 now 인자로만 받는다. CLI 하위 명령 export, static 도 여기서 맡는다.
 import fs from 'node:fs';
 import path from 'node:path';
 import { esc, color, finite, textW, wrap, FAVICON, CSS, TABS, tabsHtml } from './pm-html.mjs';
-import { configOrFail, loadConfig, UsageError, DEFAULT_REQ_RULE, STORYLESS_REQ_RULE } from './pm-config.mjs';
+import { configOrFail, loadConfig, dataReal, dirIdentity, samePath, writeNewIn, UsageError, DEFAULT_REQ_RULE, STORYLESS_REQ_RULE } from './pm-config.mjs';
 import { collect, parseTime, agentJudge } from './pm-sources.mjs';
 import { adrBody } from './pm-adr-view.mjs';
+import { wbsBody } from './pm-wbs-view.mjs';
 
 const two = (n) => String(n).padStart(2, '0');
 const hm = (ms) => (ms == null ? '-' : Math.floor(ms / 3600e3) + ':' + two(Math.floor((ms % 3600e3) / 60000)));
@@ -1541,6 +1542,7 @@ ${legend ? `<h2>읽는 법</h2><ul class="meta">${legend}</ul>` : ''}
 export const tabKey = (tab) => (tab === 'flow' ? 'workflow' : TABS.some((t) => t[0] === tab) ? tab : 'history');
 
 function tabBody(m, config, k, now) {
+  if (k === 'wbs') return wbsBody(m, emptyNotice);
   if (k === 'adr') return adrBody(m, emptyNotice);
   if (k === 'arch') return archBody(m, config);
   if (k === 'workflow') return flowBody(m);
@@ -1548,7 +1550,7 @@ function tabBody(m, config, k, now) {
   return historyBody(m, config, now);
 }
 
-// 모은 자료(m)로 탭 하나의 HTML. workflow, 구성도, ADR 은 자주 바뀌지 않아 자동 갱신하지 않는다.
+// 모은 자료(m)로 탭 하나의 HTML. workflow, 구성도, ADR, WBS 는 자주 바뀌지 않아 자동 갱신하지 않는다.
 export function pageFrom(m, config, tab, now) {
   const k = tabKey(tab);
   const refresh = k === 'history' || k === 'req' ? `<meta http-equiv="refresh" content="${config.refreshSec};url=/?tab=${k}">` : '';
@@ -1562,18 +1564,18 @@ ${tabsHtml(k)}
 ${tabBody(m, config, k, now)}</body></html>`;
 }
 
-// 단일 HTML 스냅숏: 다섯 탭을 한 파일에. 서버, 자동 갱신, 외부 자원 없이 file:// 로 열린다.
-// 탭 전환은 주소의 #history, #req, #workflow, #arch, #adr 와 짧은 인라인 스크립트. 스크립트가 꺼져 있으면 다섯 탭을 모두 보인다.
+// 단일 HTML 스냅숏: 여섯 탭을 한 파일에. 서버, 자동 갱신, 외부 자원 없이 file:// 로 열린다.
+// 탭 전환은 주소의 #history, #req, #workflow, #arch, #adr, #wbs 와 짧은 인라인 스크립트. 스크립트가 꺼져 있으면 여섯 탭을 모두 보인다.
 export function snapshotFrom(m, config, now) {
   const tabs = TABS.map(([k, name]) => `<a href="#${k}" data-tab="${k}">${esc(name)}</a>`).join('');
   const secs = TABS.map(([k, name]) => `<section id="tab-${k}" class="tab"><h2 class="tt">${esc(name)}</h2>\n\n${tabBody(m, config, k, now)}</section>`).join('\n');
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8">
-<title>${esc(config.shortName)} 진척도 스냅숏</title><link rel="icon" href="${FAVICON}"><style>
+<title>${esc(config.shortName)} 진척도 스냅샷</title><link rel="icon" href="${FAVICON}"><style>
 ${CSS}
 </style>
 <style>.js .tab{display:none}.js .tab.cur{display:block}.js h2.tt{display:none}h2.tt{border-top:2px solid #ccc;padding-top:10px}</style></head><body>
 <h1>${esc(config.title)}</h1>
-<div class="meta">스냅숏 ${esc(nowText(now))} | 서버 없이 여는 단일 파일(자동 갱신 없음) | HEAD <code>${esc(m.head)}</code></div>
+<div class="meta">스냅샷 ${esc(nowText(now))} 기준 | 서버 없이 여는 단일 파일(자동 갱신 없음) | HEAD <code>${esc(m.head)}</code></div>
 <div class="tabs">${tabs}</div>
 ${secs}
 <script>(function(){var d=document.documentElement;d.className+=' js';var ks=${JSON.stringify(TABS.map((t) => t[0]))};
@@ -1624,23 +1626,91 @@ export function liveRender(ctx, initial) {
   };
 }
 
-// CLI: export <file> [--now <ISO>]. 자료 폴더를 만들지 않는다.
-export async function command(cmd, ctx, o, io) {
-  if (cmd !== 'export') throw new UsageError(`${cmd} 는 pm-render.mjs 가 맡지 않음`);
-  const file = o._[1];
-  if (!file || o._.length > 2) throw new UsageError('사용: export <file> [--now <ISO>]');
-  let now = Date.now();
-  if (o.now !== undefined) {
-    now = Date.parse(o.now);
-    if (!Number.isFinite(now)) throw new UsageError(`--now 는 ISO 8601 시각: ${o.now}`);
+const nowArg = (o) => {
+  if (o.now === undefined) return Date.now();
+  const now = Date.parse(o.now);
+  if (!Number.isFinite(now)) throw new UsageError(`--now 는 ISO 8601 시각: ${o.now}`);
+  return now;
+};
+
+// 현지 벽시계 YYYYMMDD-HHmm(화면이 시각을 보이는 시간대와 같음).
+const minuteStamp = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}`;
+};
+
+// 번호 고리 상한. 넘으면 오류 줄(빈 파일을 만들며 멈추지 않는 것을 막음).
+export const NUMBER_MAX = 999;
+
+// <stem><ext> 가 있으면 <stem>-2<ext>, <stem>-3<ext> ... 의 첫 빈 이름에 쓴다. 있는 파일은 덮어쓰지 않는다.
+// 새 이름은 writeNewIn 으로 만들어 있는 것(끊어진 링크 포함)을 덮거나 따라가지 않고, 처음 본 폴더(opts.id, 없으면 stem 의
+// 폴더가 지금 풀리는 곳)를 고정한 채 쓴다. 동시에 부른 두 명령도 이름이 겹치지 않는다. opts.hook 은 writeNewIn 에 넘긴다.
+// 돌려줌: 쓴 경로.
+export function writeNumbered(stem, ext, data, limit = NUMBER_MAX, opts = {}) {
+  const id = opts.id || dirIdentity(path.dirname(stem));
+  const base = path.basename(stem);
+  for (let i = 1; i <= limit; i++) {
+    const name = i === 1 ? `${base}${ext}` : `${base}-${i}${ext}`;
+    try {
+      return writeNewIn(id, name, data, { hook: opts.hook, network: opts.network });
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
   }
-  const config = configOrFail(ctx);
+  throw new UsageError(`새 이름을 찾지 못함: ${stem}${ext} 부터 -${limit} 까지 모두 있음`);
+}
+
+// static 의 기본 자리 <자료 폴더>/snapshots/progress-mon-<YYYYMMDD-HHmm>.html(같은 이름이 있으면 -2, -3 ...).
+// snapshots 는 없으면 만든다. 폴더가 아니거나 링크(끊어진 링크 포함)면 거부. 실제 경로가 자료 폴더 안의 snapshots 그대로가
+// 아니면(위 폴더가 링크) 거부. 본 뒤 쓰기 전의 바꿔치기는 writeNewIn 이 막는다. opts.hook('checked') 는 본 직후. 돌려줌: 쓴 경로.
+export function writeSnapshot(ctx, html, now, opts = {}) {
+  const dir = path.join(ctx.dataDir, 'snapshots');
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })) {
+    try {
+      fs.mkdirSync(dir);
+    } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+    }
+  }
+  const id = dirIdentity(dir, { noLink: true });
+  if (!id) throw new UsageError('snapshots 자리에 폴더가 아닌 것(링크 포함)이 있어 거부');
+  if (!samePath(id.real, path.join(dataReal(ctx), 'snapshots'))) throw new UsageError(`snapshots 의 실제 경로가 자료 폴더 밖이라 거부(위 폴더가 링크): ${id.real}`);
+  opts.hook?.('checked');
+  return writeNumbered(path.join(dir, `progress-mon-${minuteStamp(now)}`), '.html', html, NUMBER_MAX, { id, hook: opts.hook });
+}
+
+// 사용자가 준 <file>: 이름은 .html 이나 .htm 으로 끝나야 한다(자료 파일 이름을 실수로 준 것을 막음). 돌려줌: { stem, ext }
+function htmlName(file) {
   const out = path.resolve(file);
+  const m = /\.html?$/i.exec(out);
+  if (!m) throw new UsageError(`파일 이름은 .html 이나 .htm 으로 끝나야 함: ${file}`);
+  return { stem: out.slice(0, -m[0].length), ext: m[0] };
+}
+
+// CLI: export <file> [--now <ISO>], static [<file>] [--now <ISO>]. export 는 자료 폴더를 만들지 않는다.
+// static 은 자료 폴더가 있을 때만 불린다(진입에서 init 먼저). <file> 이 없으면 위 기본 자리.
+// <file> 도 덮어쓰지 않는다: 있으면 같은 번호 규칙으로 새 이름에 쓰고 실제 경로를 낸다. 둘 다 서버를 띄우거나 끄지 않는다.
+export async function command(cmd, ctx, o, io) {
+  if (cmd !== 'export' && cmd !== 'static') throw new UsageError(`${cmd} 는 pm-render.mjs 가 맡지 않음`);
+  const file = o._[1];
+  if (o._.length > 2 || (cmd === 'export' && !file)) throw new UsageError(cmd === 'export' ? '사용: export <file> [--now <ISO>]' : '사용: static [<file>] [--now <ISO>]');
+  const name = file ? htmlName(file) : null;
+  const now = nowArg(o);
+  const config = configOrFail(ctx);
+  const html = snapshotFrom(collect(ctx, config, now), config, now);
+  let out;
   try {
-    fs.writeFileSync(out, snapshotFrom(collect(ctx, config, now), config, now));
+    out = name ? writeNumbered(name.stem, name.ext, html) : writeSnapshot(ctx, html, now);
   } catch (e) {
-    throw new UsageError(`쓰기 실패(${e.code || e.message}): ${file}`);
+    if (e instanceof UsageError) throw e;
+    throw new UsageError(`쓰기 실패(${e.code || e.message}): ${file || path.join(ctx.dataDir, 'snapshots')}`);
   }
-  io.out(`내보냄: ${out}`);
+  if (cmd === 'export') {
+    io.out(`내보냄: ${out}`);
+    return 0;
+  }
+  io.out(`스냅샷: ${out}`);
+  io.out(`기준 시각: ${nowText(now)}`);
+  io.out('서버 없이 여는 단일 파일(자동 갱신 없음, 외부 자원 없음). 서버는 그대로 둠');
   return 0;
 }

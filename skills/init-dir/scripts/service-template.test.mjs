@@ -4,9 +4,9 @@
 // Run: node --test skills/init-dir/scripts/service-template.test.mjs
 import { strict as assert } from "node:assert";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { symlinkSkip } from "../../../scripts/test-fixtures/can-symlink.mjs";
@@ -19,10 +19,15 @@ const NO_CMDLINE = new URL("../../../scripts/test-fixtures/no-cmdline.mjs", impo
 const LOCK_RACE = new URL("../../../scripts/test-fixtures/lock-race.mjs", import.meta.url).href;
 // Preload that answers EPERM, EBUSY once, as Windows does for a lock file being deleted (scripts/test-fixtures).
 const LOCK_BUSY = new URL("../../../scripts/test-fixtures/lock-busy-once.mjs", import.meta.url).href;
+// Preload that makes every command-line read take seconds, as PowerShell does on a loaded Windows (scripts/test-fixtures).
+const SLOW_CMDLINE = new URL("../../../scripts/test-fixtures/slow-cmdline.mjs", import.meta.url).href;
+// Preload that runs the Windows branch on POSIX and records each program it starts (scripts/test-fixtures).
+const FAKE_WIN32 = new URL("../../../scripts/test-fixtures/fake-win32.mjs", import.meta.url).href;
 const base = mkdtempSync(join(tmpdir(), "init-dir-service-"));
 const home = join(base, "home");
 mkdirSync(home);
-const ENV = { ...process.env, HOME: home, USERPROFILE: home, NODE: process.execPath, SERVICE_START_CHECK_MS: "800", SERVICE_STOP_GRACE_MS: "2000" };
+const ENV = { ...process.env, HOME: home, USERPROFILE: home, NODE: process.execPath, SERVICE_START_CHECK_MS: "2000", SERVICE_STOP_GRACE_MS: "2000" };
+// SERVICE_START_CHECK_MS is the template default: at 800 ms a loaded box had not written the pid file yet.
 const started = [];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -55,13 +60,17 @@ function killQuietly(pid, group) {
   }
 }
 
-// Whatever a failed test left running is killed before the temp folder goes.
+// Whatever a failed test left running is killed before the temp folder goes. On Windows the whole tree goes through
+// taskkill /T: killing the supervisor and the shell leaves what the shell ran alive, its working folder inside base,
+// and Windows refuses to remove a folder a process works in (EPERM). A handle closes a moment after its process ends.
+const TASKKILL = join(process.env.SystemRoot || "C:\\Windows", "System32", "taskkill.exe");
 after(() => {
   for (const p of started) {
+    if (WIN) for (const pid of [p.supervisor, p.child]) if (Number.isInteger(pid)) spawnSync(TASKKILL, ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
     killQuietly(p.supervisor, false);
     killQuietly(p.child, true);
   }
-  rmSync(base, { recursive: true, force: true });
+  rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 });
 
 let n = 0;
@@ -193,6 +202,76 @@ test("AC10: Windows .cmd wrappers are CRLF and stop uses taskkill", { skip: !WIN
   assert.match(readFileSync(join(root, "scripts", "lib", "service.mjs"), "utf8"), /taskkill/);
 });
 
+// 0.16.2 rule: no file in the project folder picks the program to run. Windows looks for a bare program name in the
+// working folder first, so the Windows branch names System32's programs by full path (SystemRoot), checked on Linux
+// through a preload that makes process.platform win32 and answers powershell.exe and taskkill.exe (/proc needed).
+const fakeWin = (root, script, args, mark) =>
+  spawnSync(process.execPath, ["--import", FAKE_WIN32, join(root, script), ...args], { encoding: "utf8", cwd: root, env: { ...ENV, SystemRoot: "D:\\Win", FAKE_WIN32_MARK: mark }, timeout: 30000 });
+const ranOf = (mark) => (existsSync(mark) ? readFileSync(mark, "utf8").trim().split("\n") : []).filter((c) => /taskkill|powershell/i.test(c));
+const WIN_PS = "D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+const WIN_TASKKILL = "D:\\Win\\System32\\taskkill.exe";
+
+test("Windows branch (preload): stop and status run System32's powershell.exe and taskkill.exe by full path", { skip: process.platform !== "linux" && "Linux 에서 Windows 분기를 흉내(/proc)" }, async () => {
+  const root = project("scripts");
+  configure(root, WAITER);
+  assert.equal(svc(root, "start").status, 0);
+  const p = pidOf(root);
+  const mark = join(base, `win${n++}.log`);
+  const sp = fakeWin(root, join("scripts", "lib", "service.mjs"), ["stop"], mark);
+  assert.equal(sp.status, 0, sp.stdout + sp.stderr);
+  assert.match(sp.stdout, /멈춤/);
+  assert.ok(await waitFor(() => !alive(p.supervisor) && !groupAlive(p.child)));
+  assert.deepEqual([...new Set(ranOf(mark))].sort(), [WIN_PS, WIN_TASKKILL].sort(), "the command line through PowerShell, the stop through taskkill");
+  // A pid file whose supervisor and shell are dead: Windows looks for what the shell ran (orphanOf) through PowerShell.
+  const dead = Number(spawnSync(process.execPath, ["-e", "console.log(process.pid)"], { encoding: "utf8" }).stdout.trim());
+  plant(root, { supervisor: dead, child: dead, startedAt: new Date().toISOString(), command: "x" });
+  rmSync(mark, { force: true });
+  const st = fakeWin(root, join("scripts", "lib", "service.mjs"), ["status"], mark);
+  assert.equal(st.status, 1, st.stdout + st.stderr);
+  assert.deepEqual(ranOf(mark), [WIN_PS]);
+});
+
+test("Windows branch (preload): a suite past its time limit is ended through System32's taskkill.exe by full path", { skip: process.platform !== "linux" && "Linux 에서 Windows 분기를 흉내" }, () => {
+  const root = project("tests");
+  writeFileSync(join(root, "tests", "tests.conf"), "timeout=1\nslow=exec sleep 30\n");
+  const mark = join(base, `win${n++}.log`);
+  const r = fakeWin(root, join("tests", "run.mjs"), [], mark);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /^FAIL slow \(\d+\.\d+s, timeout 1초\)$/m);
+  assert.deepEqual(ranOf(mark), [WIN_TASKKILL]);
+});
+
+// The .cmd wrappers find node.exe on PATH only (for's %~$PATH:), never a node.exe or node.cmd in the project folder.
+test(".cmd wrappers: NODE unset, node comes from PATH only, not from the project folder", () => {
+  const root = project("scripts,tests");
+  const cmds = ["start", "stop", "status", "restart"].map((s) => join("scripts", `${s}.cmd`)).concat(join("tests", "run.cmd"));
+  for (const rel of cmds) {
+    const text = readFileSync(join(root, rel), "utf8");
+    // the search runs over a copy of PATH without quotes: %~$PATH: skips a quoted entry ("C:\Program Files\nodejs")
+    assert.match(text, /^set "NODE_SEARCH=%PATH:"=%"\r$/m, rel);
+    assert.match(text, /^if "%NODE_BIN%"=="" for %%I in \(node\.exe\) do set "NODE_BIN=%%~\$NODE_SEARCH:I"\r$/m, rel);
+    assert.doesNotMatch(text, /set "NODE_BIN=node"/, rel);
+  }
+  if (!WIN) return;
+  // Windows: a node.exe (another program) and a node.cmd in the project folder; the wrapper run from there ignores them.
+  copyFileSync(join(process.env.SystemRoot || "C:\\Windows", "System32", "whoami.exe"), join(root, "node.exe"));
+  writeFileSync(join(root, "node.cmd"), "@echo planted> \"%~dp0planted.txt\"\r\n");
+  const env = { ...ENV };
+  delete env.NODE;
+  const r = spawnSync("cmd.exe", ["/d", "/c", join(root, "scripts", "status.cmd")], { encoding: "utf8", cwd: root, env, timeout: 30000 });
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stdout, /서비스: app/, "the real node ran service.mjs");
+  assert.equal(existsSync(join(root, "planted.txt")), false);
+  // a quoted PATH entry for node's folder still finds node
+  const sys32 = join(process.env.SystemRoot || "C:\\Windows", "System32");
+  const qenv = Object.fromEntries(Object.entries(env).filter(([k]) => !/^path$/i.test(k)));
+  qenv.PATH = `"${dirname(process.execPath)}";${sys32}`;
+  const q = spawnSync("cmd.exe", ["/d", "/c", join(root, "scripts", "status.cmd")], { encoding: "utf8", cwd: root, env: qenv, timeout: 30000 });
+  assert.equal(q.status, 1, q.stdout + q.stderr);
+  assert.match(q.stdout, /서비스: app/, "node found through a quoted PATH entry");
+  assert.equal(existsSync(join(root, "planted.txt")), false);
+});
+
 test("AC11: tests/run.mjs prints one line per suite and exits 1 when a suite fails", () => {
   const root = project("tests");
   const node = `"${process.execPath}"`;
@@ -305,20 +384,20 @@ test("AC11: a suite past its time limit is FAIL (timeout) and its whole process 
   const grand = join(root, "grandchild.pid");
   // The suite starts a grandchild that writes its PID, then both wait forever.
   const script = `const c=require('child_process').spawn(process.execPath,['-e','require(\\'fs\\').writeFileSync(process.argv[1],String(process.pid));setInterval(()=>{},1e3)',process.argv[1]],{stdio:'ignore'});setInterval(()=>{},1e3)`;
-  writeFileSync(join(root, "tests", "tests.conf"), `timeout=1\nunit=${node} -e "process.exit(0)"\nslow=${node} -e "${script}" "${grand}"\n`);
+  writeFileSync(join(root, "tests", "tests.conf"), `timeout=3\nunit=${node} -e "process.exit(0)"\nslow=${node} -e "${script}" "${grand}"\n`);
   const began = Date.now();
   const r = wrapper(root, "tests", "run");
   assert.equal(r.status, 1, r.stdout + r.stderr);
   const lines = r.stdout.trimEnd().split(/\r?\n/);
   assert.match(lines[0], /^PASS unit \(\d+\.\d+s\)$/);
-  assert.match(lines[1], /^FAIL slow \(\d+\.\d+s, timeout 1초\)$/);
+  assert.match(lines[1], /^FAIL slow \(\d+\.\d+s, timeout 3초\)$/);
   assert.equal(lines.at(-1), "결과: 통과 1, 실패 1, 건너뜀 0");
   assert.ok(Date.now() - began < 20000, "the limit ended the run");
   assert.ok(existsSync(grand), "the grandchild started");
   const pid = Number(readFileSync(grand, "utf8"));
   assert.ok(await waitFor(() => !alive(pid)), `grandchild ${pid} is gone`);
-  const env = wrapper(root, "tests", "run", ["slow"], { TESTS_TIMEOUT_SECONDS: "2" });
-  assert.match(env.stdout, /^FAIL slow \(\d+\.\d+s, timeout 2초\)$/m);
+  const env = wrapper(root, "tests", "run", ["slow"], { TESTS_TIMEOUT_SECONDS: "4" });
+  assert.match(env.stdout, /^FAIL slow \(\d+\.\d+s, timeout 4초\)$/m);
   assert.ok(await waitFor(() => !alive(Number(readFileSync(grand, "utf8")))));
 });
 
@@ -378,8 +457,8 @@ test("command lines unreadable (no /proc, no ps; preload): stop, status, start, 
 });
 
 // Runs the start wrapper without waiting, as a user starting it twice at once.
-function startAsync(root) {
-  const opts = { cwd: root, env: ENV };
+function startAsync(root, env = {}) {
+  const opts = { cwd: root, env: { ...ENV, ...env } };
   const p = WIN ? spawn("cmd.exe", ["/d", "/c", join(root, "scripts", "start.cmd")], opts) : spawn(join(root, "scripts", "start.sh"), [], opts);
   let out = "";
   p.stdout.on("data", (c) => (out += c));
@@ -453,6 +532,24 @@ test("start lock: four starts at once over a stale lock launch one supervisor, r
     assert.equal(svc(root, "stop").status, 0);
     assert.ok(await waitFor(() => !alive(p.supervisor) && !groupAlive(p.child)));
   }
+});
+
+// Windows box, full suite: each queued start reads command lines through PowerShell, which took seconds under load, and
+// the last of four gave up once the whole queue passed the wait. The wait is for one start at work, so it starts over
+// for each new holder. Here every read takes 2.5s (preload): the last start takes the lock about 7.5s in, past 5.8s.
+test("start lock: four starts at once all finish when every command-line read takes seconds; the wait starts over for each holder", async () => {
+  const root = project("scripts");
+  configure(root, WAITER);
+  const slow = { NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${SLOW_CMDLINE}`.trim(), SLOW_CMDLINE_MS: "2500" };
+  const runs = await Promise.all([0, 1, 2, 3].map(() => startAsync(root, slow)));
+  const all = runs.map((r) => r.out).join("\n");
+  const p = pidOf(root);
+  for (const r of runs) assert.equal(r.code, 0, all);
+  assert.equal(runs.filter((r) => /시작함/.test(r.out)).length, 1, all);
+  assert.equal(runs.filter((r) => /이미 실행 중/.test(r.out)).length, 3, all);
+  assert.equal(existsSync(join(root, "logs", "app.start.lock")), false);
+  assert.equal(svc(root, "stop").status, 0);
+  assert.ok(await waitFor(() => !alive(p.supervisor) && !groupAlive(p.child)));
 });
 
 test("start lock: a break lock left by a dead start is cleared after a while; a folder at its name is refused", async () => {

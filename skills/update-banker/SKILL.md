@@ -84,7 +84,7 @@ command -v codex  >/dev/null && in15 codex plugin list 2>/dev/null | grep -E '^b
 [ "$P" = 0 ] && (cd ~ && npm view @kaydash9999/banker-plugins version --fetch-retries=0 --fetch-timeout=10000)
 ```
 
-레지스트리에 닿지 못하면(`npm ping` 의 종료 코드가 0 이 아님) "레지스트리에 닿지 못함. 최신 판을 알 수 없어 어느 채널도 바꾸지 않음" 으로 보고하고, 어느 채널도 바꾸지 않고 멈춘다. `--check` 도 드리프트를 판정하지 않고 같은 보고로 끝낸다.
+레지스트리에 닿지 못하면(`npm ping` 의 종료 코드가 0 이 아님) "레지스트리에 닿지 못함. 최신 판을 알 수 없어 어느 채널도 바꾸지 않음" 으로 보고하고, 어느 채널도 바꾸지 않고 멈춘다. 단 2b(효과 없는 다른 플러그인 지우기)는 로컬 파일만 보므로 멈추기 전에 한다. `--check` 도 드리프트를 판정하지 않고 같은 보고로 끝낸다.
 
 - `npm` 이 없으면(명령 없음, 종료 코드 127) 레지스트리 문제가 아니다. "npm 없음. 최신 판을 알 수 없어 어느 채널도 바꾸지 않음" 으로 보고하고 같은 이유로 멈춘다.
 - `npm ping` 과 `npm view` 는 홈 폴더에서 부른다. 지금 폴더에 있는 프로젝트의 `.npmrc` 가 정한 레지스트리와 토큰을 따르지 않게 하려는 것이다. Windows PowerShell 에서는 `Push-Location ~` 뒤에 부르고 `Pop-Location` 으로 돌아온다.
@@ -143,6 +143,64 @@ claude plugin update banker@banker-plugins
 - `<plugin>` 은 bare name(`banker`) 또는 `plugin@marketplace`(`banker@banker-plugins`) 둘 다 받는다. 마켓플레이스가 여럿이면 후자로 특정한다.
 - **반영에는 재시작이 필요하다**(help 가 명시). 재시작 전 관측이 옛 값인 것은 실패가 아니다.
 - **DISPUTED:** `claude plugin marketplace update banker-plugins` 를 먼저 돌려야 하는지는 **미결이다.** 확정된 것은 "마켓플레이스 갱신 단독으로는 설치본이 교체되지 않는다"(카탈로그·리스팅만 갱신)까지다. "항상 2단계"는 확정이 아니다. git-source 통제 실험에서 `claude plugin update <p>@<mkt>` 단독으로 마켓플레이스 clone 의 git HEAD 가 전진한 사례가 있다. 2단계를 기정사실로 쓰지 말고, 4단계 프로브가 전진을 보이지 않을 때에 한해 `marketplace update` 를 추가로 돌린 뒤 그 사실을 보고하라.
+
+### 2b. 효과 없는 다른 플러그인 지우기 (Claude Code)
+banker 는 다른 플러그인 `humanize-korean@im-not-ai`(마켓플레이스 `epoko77-ai/im-not-ai`)의 스킬 `humanize`, `humanize-redo`, `humanize-scan` 을 효과가 없어 지우기로 했다(윤문은 banker 의 `humanizer`). 플러그인에서 스킬만 골라 지울 수 없으므로 플러그인째 지운다. `claude` 가 없거나 그 플러그인이 없으면 아무것도 하지 않는다. 로컬 파일과 `claude plugin uninstall` 만 쓰므로 네트워크가 없어도 된다(0단계가 레지스트리 때문에 멈출 때도 이 단계는 한다).
+
+```bash
+node -e "const f=(process.env.CLAUDE_CONFIG_DIR||require('os').homedir()+'/.claude')+'/plugins/installed_plugins.json';
+let j;try{j=JSON.parse(require('fs').readFileSync(f,'utf8'))}catch{console.log('absent');process.exit(0)}
+const e=(j&&j.plugins&&j.plugins['humanize-korean@im-not-ai'])||[];
+console.log(e.length?e.map(x=>x.scope+(x.projectPath?' '+x.projectPath:'')).join('\n'):'absent')"
+```
+
+나온 줄마다 그 범위(scope)를 확인하고 처리한다.
+
+| 범위 | 처리 |
+|---|---|
+| `user` | 홈 폴더에서 `in60 claude plugin uninstall humanize-korean@im-not-ai --scope user` |
+| `local` | 그 줄의 프로젝트 폴더에서 `in60 claude plugin uninstall humanize-korean@im-not-ai --scope local`(폴더가 없으면 명령만 보고) |
+| `project` | 지우지 않는다. 그 프로젝트의 공유 설정(`.claude/settings.json`, 대개 git 에 있음)을 바꾸기 때문이다. 명령(`<폴더> 에서 ... --scope project`)만 보고한다 |
+| `managed` | 지우지 않는다. 관리자 설정이다. 그 사실만 보고한다 |
+
+- `in60` 은 0단계의 `in15` 와 같고 60초를 기다린다(`banker setup --claude` 와 같은 제한). 끝나지 않으면 멈췄다고 보고하고 다음 단계로 간다. 실측(가짜 HOME, 네트워크 없음)은 0.5초였다.
+
+```bash
+in60() { "$@" & p=$!; ( sleep 60 && kill "$p" ) > /dev/null 2>&1 & k=$!; wait "$p" 2>/dev/null; r=$?; kill "$k" 2>/dev/null; wait "$k" 2>/dev/null; [ "$r" = 143 ] && echo "60초 안에 끝나지 않아 멈춤"; return "$r"; }
+```
+
+- `claude plugin marketplace remove im-not-ai` 는 하지 않는다. 마켓플레이스 등록은 그대로 둔다.
+- 지운 뒤 위 명령을 다시 돌려 그 범위가 사라졌는지 본다(관측으로 판정). 종료 코드로 판정하지 않는다.
+- `banker setup --claude` 도 같은 일을 하고, 이 단계 없이 자동 업데이트로 새 판을 받은 사용자에게는 Claude Code 의 SessionStart 훅(`hooks/retired-notify.mjs`)이 이 플러그인이 있을 때 한 번 지우는 명령을 알린다(훅은 지우지 않는다).
+- Codex 에는 해당이 없다. 그 저장소의 Codex 설치(`install.sh --codex-only`)는 `~/.codex/skills/humanize-korean` 하나뿐이고 세 스킬이 없다.
+
+### 2c. gptaku-core 의 py.sh 를 Python 3.8 이상으로 (Claude Code, Codex)
+gptaku-core 0.2.2 부터 훅은 `sh hooks/py.sh <스크립트>` 로 돈다. `py.sh` 는 `python3`, `python`, `py -3` 순서로 major 버전이 3 이상인지만 본다. RHEL8, Rocky8 은 `/usr/bin/python3` 가 3.6 이라 먼저 잡히고, `hooks/routes.py` 의 `:=` 때문에 SessionStart, UserPromptSubmit 훅이 `SyntaxError: invalid syntax` 로 실패한다. banker 가 그 검사를 `sys.version_info < (3, 8)` 로 고친다. 1단계 게이트를 통과한 `banker` 로 실행한다. gptaku-core 가 없으면 아무것도 찍지 않는다.
+
+```bash
+banker gptaku-patch
+```
+
+- 대상은 Claude Code 의 설치 폴더(`installed_plugins.json` 의 `gptaku-core@*`)와 같은 `gptaku-core` 폴더 아래의 다른 판, Codex 의 `<CODEX_HOME>/plugins/cache/<마켓>/gptaku-core/<판>` 이다. gptaku-core 0.3.0 부터 같은 `hooks.json` 과 `py.sh` 로 Codex 에도 설치된다. 훅 명령 글은 바뀌지 않아 Codex `/hooks` 신뢰도 그대로다. Codex 쪽 줄은 `Codex gptaku-core ...` 로 나온다.
+- 새 글을 `py.sh.banker-new` 에 써서 그것으로 `session_rule.py`, `router.py` 를 돌려 본 뒤 통과할 때만 `py.sh` 로 바꾼다. 도중에 끊겨도 `py.sh` 는 원본이거나 검증된 글이다.
+
+| 줄 | 뜻 |
+|---|---|
+| `ok  gptaku-core <판> py.sh 패치 적용` | 고쳤고 두 훅이 종료 0, `SyntaxError` 없음. 원본은 `py.sh.bankerbak` |
+| `skip  gptaku-core <판> py.sh 적용됨` | 이미 3.8 이상을 검사함 |
+| `skip  gptaku-core <판> py.sh 모양 다름` | 바꿀 글이 정확히 한 번 있지 않음(업스트림이 바뀜). 고치지 않음. 새 규칙이 필요한지 사람이 판단 |
+| `skip  gptaku-core <판> py.sh 없음` | 그 판에는 `py.sh` 가 없음(0.2.1 이하는 `python3` 를 바로 부름) |
+| `skip  ... Python 3.8 이상 없음 ...` | `python3`, `python`, `py -3` 가운데 3.8 이상이 없어 고치지 않음. `setup-python` 으로 설치한 뒤 다시 실행 |
+| `skip  ... sh 가 PATH 에 없어 검증할 수 없음` | 검증할 수 없어 고치지 않음(Windows 의 cmd, PowerShell). Git Bash 의 `sh` 가 PATH 에 있는 셸에서 다시 실행 |
+| `skip  ... 검증할 훅 스크립트 없음` | 고치지 않음. 그 줄을 보고 |
+| `skip  ... py.sh 시간 안에 확인하지 못해 고치지 않음 (...)` | 이 명령에서는 Python 이 5초 안에 답하지 않았거나 검증이 15초 안에 끝나지 않음(훅에서는 1.5초, 3초). 고치지 않음. 그 Python 이 정상인지 확인하고 그 줄을 보고 |
+| `skip  ... py.sh 쓰지 않음 (링크임)` 등 | `py.sh`, 백업, 임시 파일 자리가 링크이거나 일반 파일이 아님. 고치지 않음 |
+| `fail  gptaku-core <판> 검증 실패, py.sh 는 원본 그대로 (...)`, `fail  ... 고치지 못함 (...)` | `py.sh` 는 원본 그대로. 그 줄을 그대로 보고 |
+
+- 판정은 줄과 끝의 `결과: 실패 N건` 으로 한다. 진단만 하려면 `--check`(`need ...` 줄), 되돌리려면 `--revert`(바꾼 글을 되바꾸고 백업과 같으면 백업을 지움. 패치가 없고 백업과 글이 다르면 덮지 않음).
+- gptaku-core 는 banker 와 따로 업데이트된다. Claude Code 의 SessionStart 훅(`hooks/gptaku-pypatch.mjs`)이 세션마다 설치된 판을 보고 고친다(3.5초 안, 옛 판과 Codex 설치본은 이 명령이 다룸). 고쳤을 때, 실패했거나 시간 안에 확인하지 못했을 때(같은 글은 한 번 알리고 하루 뒤 다시 시도), Python 3.8 이상이 없을 때(한 번 알리고 다음 세션에도 다시 찾음)만 한 줄 알린다. 앞 판이 시간을 써서 시작하지 못한 판은 알리지 않고 다음 세션에 바로 한다. `BANKER_NO_GPTAKU_PATCH=1` 이면 훅은 아무것도 하지 않는다.
+- `banker` 는 root 로 돌지 않는다. root 로 Claude Code 를 쓰는 서버에서는 이 명령이 거부되고, 훅이 고친다.
+- Codex 에서 돌리면 `~/.claude` 와 `~/.codex` 쓰기라 샌드박스 밖 실행 승인이 필요하다(`--check` 는 승인 없이 된다).
 
 ### 3. Codex 채널
 `codex` 가 없으면 스킵이다. 에러가 아니다. **1단계 게이트를 통과하지 않았다면 이 단계에 진입하지 마라.**
@@ -231,6 +289,7 @@ npm 전역 CLI    : 0.2.0 -> 0.7.0             전진
 Codex skills    : 41 -> 48 (매니페스트 48)   전진
 Codex prompts   : 2 -> 2   (매니페스트 2)    유지
 Codex 플러그인  : 0.6.0 -> 0.7.0             전진
+humanize-korean : user, local -> 없음        지움 (project 1곳은 명령만 안내)
 ```
 
 - **Codex 는 skills 와 prompts 를 반드시 두 줄로 적는다.** 한 줄로 뭉개면 프롬프트 소실이 보고에서 사라진다.
@@ -238,6 +297,7 @@ Codex 플러그인  : 0.6.0 -> 0.7.0             전진
 - 전진하지 않은 채널이 있으면 그대로 적는다. 가짜 성공 금지.
 - Claude 채널이 재시작 전이면 "재시작 대기" 로 적는다.
 - 캐시에서 구버전을 봤으면 관측 사실로만 적는다(조치하지 않는다).
+- `humanize-korean` 줄은 2b 의 전후 범위를 적는다. 설치돼 있지 않았으면 "없음(할 일 없음)", 남긴 범위는 그 까닭과 명령을 적는다.
 
 ## 복구 (갱신이 아니다)
 여기는 **깨진 설치를 되살리는** 영역이다. 갱신이 목적이면 오지 마라. 갱신 절차가 복구 절차로 미끄러지는 것이 이 스킬의 대표적 사고 경로다.
@@ -273,6 +333,7 @@ Codex 플러그인  : 0.6.0 -> 0.7.0             전진
 - **이 환경의 한계**: 이 스킬은 머신에 `claude`/`codex` CLI 또는 npm banker 설치가 있을 때만 동작한다. 이 Muse VM에 해당 런타임이 없으면 전 채널 스킵으로 보고하고 종료한다. `~/.claude/`·`~/.codex/` 경로는 각 런타임의 설치 위치이므로 workspace 경로로 치환하지 않는다.
 
 ARGUMENTS: [--check] [--claude|--npm|--codex] (없으면 3채널 전부: 관측 → npm 게이트 → 나머지 채널 → 3-프로브 검증)
-- `--check`: 아무것도 변경하지 않는다. 0단계 관측 + 4단계 프로브만 돌려 채널별 드리프트를 보고한다.
+- `--check`: 아무것도 변경하지 않는다. 0단계 관측 + 4단계 프로브만 돌려 채널별 드리프트를 보고한다. 2b 는 확인 명령만 돌려 설치 여부를 보고하고 지우지 않는다.
+- `--claude` 는 2b 를 함께 한다. `--npm`, `--codex` 만이면 2b 를 하지 않는다.
 - `--claude` / `--npm` / `--codex`: 해당 채널만 갱신한다. `--codex` 는 Codex 의 두 길 중 설치된 것을 모두 갱신한다.
 - 단 `--codex` 단독이어도 npm 길을 갱신하기 전에는 1단계 게이트(`banker --version` == `npm view ...`)를 **반드시** 확인한다. 불일치면 npm 갱신을 먼저 제안하고 확인받는다. 게이트 없는 npm 길 갱신은 없다. 플러그인 길만 설치돼 있으면 게이트 없이 3b 만 한다.

@@ -39,7 +39,13 @@ Muse 환경에는 해당 도구가 없다. 아래 파일시스템 매핑으로 �
 | `wiki_ingest` | Write/edit로 마크다운 작성 |
 | `wiki_delete` | trash 도구로 이동 (복구 가능 삭제) |
 | `wiki_query` | grep으로 주제·태그·`[[link]]` 검색 |
-| `wiki_lint()` | 수동 점검: broken `[[link]]`·orphan·stale·oversized |
+| `wiki_lint()` | `node ~/workspace/skills/append_wiki/wiki.mjs wiki_lint` (OMC `wiki_lint`와 같은 검사·출력). 못 쓰면 수동 점검: broken `[[link]]`·orphan·stale·oversized |
+
+append_wiki의 `wiki.mjs`는 OMC 위키 도구 7개를 같은 이름·입력·저장 규칙·잠금으로 구현한 대체 스크립트다.
+`wiki_ingest`·`wiki_delete`도 이 스크립트로 할 수 있고, 그 경우 목차·이력·잠금이 도구와 같게 유지된다.
+쓰기가 오류로 끝나면 바로 다시 하지 말고 `.omc/wiki/log.md` 끝에 그 항목이 있는지 먼저 본다
+(ingest를 두 번 하면 같은 Update 절이 둘 생긴다). 한 번 고른 경로는 실행이 끝날 때까지 바꾸지 않고,
+8단계 보고에 쓴 경로를 적는다.
 
 ### 1. 스냅샷 (★안전망 — 가장 먼저)
 
@@ -92,6 +98,7 @@ ts=$(date +%Y%m%d-%H%M%S); cp -r .omc/wiki ".omc/wiki.bak-$ts" && echo "backup: 
 
 - 병합/supersede 매핑(어느 페이지 → 어느 정본), 삭제된 슬러그, 리포인트한 링크.
 - before→after: 페이지 수·총 크기·lint 결과.
+- 쓴 경로: `wiki.mjs`인지 파일시스템 매핑인지.
 - **백업 위치**(Claude Code `.omc/wiki.bak-*`, Codex `.omx/wiki.bak-*`, 실제로 만든 경로)와 "이상 없으면 삭제해도 됨" 안내.
 
 ## Output Contract

@@ -53,6 +53,7 @@ command -v ffmpeg >/dev/null && ffmpeg -version 2>&1 | head -1 || echo "ffmpeg: 
 ```
 
 - ffmpeg 가 없으면 `3d-intro-setup` 스킬로 보낸다("3D 인트로 설정해줘"라고 하면 그 스킬 실행).
+  - 오류가 `FFMPEG_PATH from the shell is not usable` 이면 셸에서 지정한 `FFMPEG_PATH` 가 상대 경로이거나 없는 파일이다. 다른 ffmpeg 로 넘어가지 않는다. 그 값을 고치거나 지우게 한다.
 - 통과해야 다음 단계로 간다.
 - 독립 검증(Step 6)에는 Node 용 playwright 패키지와 Chromium 이 필요하다. `setup-playwright` 스킬로 준비한다.
 

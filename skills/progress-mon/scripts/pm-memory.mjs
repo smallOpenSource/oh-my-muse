@@ -11,27 +11,27 @@ import { git, readRegular, realNative, UsageError, writeNew } from './pm-config.
 export const MARKER = '<!-- progress-mon:rule -->';
 export const OMX_OPEN = '<!-- USER:OMX:POLICY:START -->';
 export const OMX_CLOSE = '<!-- USER:OMX:POLICY:END -->';
-const KINDS = ['claude-md', 'agents-md', 'auto-memory', 'none'];
+const KINDS = ['claude-md', 'agents-md', 'auto-memory', 'none', 'later'];
 
 // 규칙 줄. 경로는 자료 폴더 기준 상대 표기뿐(스킬 폴더 절대 경로는 state.json 의 skillDir).
 export function ruleLine(runtime) {
   if (runtime === 'codex') {
-    return `진척도 화면(progress-mon): 모든 명령에 --runtime codex 를 붙임. 단계는 stage, 스토리는 story, 그 밖 작업은 item 으로 갱신. 결정이 생기거나 스토리가 끝나면 .omx/progress-mon/adr.json(ADR 탭)을 고치고 check. .omx/progress-mon/state.json 의 skillDir 아래 scripts/progress-mon.mjs 를 node 로 직접 실행하고, 실패하면 banker-progress-mon 스킬(플러그인 설치는 banker:progress-mon)로 호출. 세션 시작 때 status, 꺼져 있으면 start. start, stop, status 는 sandbox_permissions "require_escalated" 로 승인 요청. 세션을 닫아도 화면을 두려면 사용자 터미널에서 serve 실행을 안내. ${MARKER}`;
+    return `진척도 화면(progress-mon): 모든 명령에 --runtime codex 를 붙임. 단계는 stage, 스토리는 story, 그 밖 작업은 item 으로 갱신. 결정이 생기거나 스토리가 끝나면 .omx/progress-mon/adr.json(ADR 탭)을 고치고 check. 일정이 바뀌거나 단계, 스토리가 시작하거나 끝나면 .omx/progress-mon/wbs.json(WBS 탭)을 고치고 check. .omx/progress-mon/state.json 의 skillDir 아래 scripts/progress-mon.mjs 를 node 로 직접 실행하고, 실패하면 banker-progress-mon 스킬(플러그인 설치는 banker:progress-mon)로 호출. 세션 시작 때 status, 꺼져 있으면 start. start, stop, status 는 sandbox_permissions "require_escalated" 로 승인 요청. 세션을 닫아도 화면을 두려면 사용자 터미널에서 serve 실행을 안내. ${MARKER}`;
   }
-  return `진척도 화면(progress-mon): 단계는 stage, 스토리는 story, 그 밖 작업은 item 으로 갱신. 결정이 생기거나 스토리가 끝나면 .omc/progress-mon/adr.json(ADR 탭)을 고치고 check. .omc/progress-mon/state.json 의 skillDir 아래 scripts/progress-mon.mjs 를 node 로 직접 실행하고, 실패하면 progress-mon 스킬로 호출. 세션 시작 때 status, 꺼져 있으면 start. ${MARKER}`;
+  return `진척도 화면(progress-mon): 단계는 stage, 스토리는 story, 그 밖 작업은 item 으로 갱신. 결정이 생기거나 스토리가 끝나면 .omc/progress-mon/adr.json(ADR 탭)을 고치고 check. 일정이 바뀌거나 단계, 스토리가 시작하거나 끝나면 .omc/progress-mon/wbs.json(WBS 탭)을 고치고 check. .omc/progress-mon/state.json 의 skillDir 아래 scripts/progress-mon.mjs 를 node 로 직접 실행하고, 실패하면 progress-mon 스킬로 호출. 세션 시작 때 status, 꺼져 있으면 start. ${MARKER}`;
 }
 
 // 자동 메모리 규칙 파일(새로 만들 때)과 MEMORY.md 색인 줄.
 const ruleFile = (runtime) => `---
 name: progress-mon
-description: 진척도 화면(progress-mon) 갱신 규칙. 단계, 스토리, 그 밖 작업을 stage, story, item 으로, 결정은 adr.json 에 기록
+description: 진척도 화면(progress-mon) 갱신 규칙. 단계, 스토리, 그 밖 작업을 stage, story, item 으로, 결정은 adr.json, 일정은 wbs.json 에 기록
 metadata:
   type: feedback
 ---
 
 ${ruleLine(runtime)}
 `;
-export const INDEX_LINE = `- [진척도 화면 갱신 규칙](progress-mon.md) - stage, story, item 과 adr.json 으로 progress-mon 갱신 ${MARKER}`;
+export const INDEX_LINE = `- [진척도 화면 갱신 규칙](progress-mon.md) - stage, story, item 과 adr.json, wbs.json 으로 progress-mon 갱신 ${MARKER}`;
 
 // 표식 줄 가운데 우리가 쓴 줄을 가리는 앞머리. 규칙 줄의 런타임은 `--runtime codex` 가 있으면 codex.
 const RULE_HEAD = '진척도 화면(progress-mon):';
@@ -298,9 +298,10 @@ function append(file, info, lines) {
 // 등록 계획. 쓰기 전에 대상을 모두 검사한다(거부면 아무것도 바꾸지 않음).
 // o: { kind, memoryDir, project, runtime }. 돌려줌: { kind, runtime, steps, memory: {kind, path} }
 export function planMemory({ kind, memoryDir, project, runtime }) {
-  if (kind === undefined) throw new UsageError('init 에는 --memory claude-md|agents-md|auto-memory|none 가 필요함');
+  if (kind === undefined) throw new UsageError('init 에는 --memory claude-md|agents-md|auto-memory|none|later 가 필요함');
   if (!KINDS.includes(kind)) throw new UsageError(`--memory 는 ${KINDS.join(', ')} 가운데 하나(받은 값 ${kind})`);
-  if (kind === 'none') return { kind, runtime, steps: [], memory: { kind, path: null } };
+  // later: 스냅샷(--static)만 만든 자료 폴더. 지금은 등록하지 않고 state.json 에 남겨 다음 인자 없는 호출이 묻게 한다
+  if (kind === 'none' || kind === 'later') return { kind, runtime, steps: [], memory: { kind, path: null } };
   if (kind === 'auto-memory') {
     if (!memoryDir) throw new UsageError('--memory auto-memory 에는 --memory-dir <dir> 가 필요함');
     const dir = path.resolve(memoryDir);
@@ -429,6 +430,7 @@ function addStep(s, runtime) {
 // 계획대로 쓴다. 돌려줌: 출력 줄 목록(규칙 줄, 경고 줄).
 export function applyMemory(plan, project, env = process.env) {
   if (plan.kind === 'none') return ['규칙 등록 안 함(--memory none)'];
+  if (plan.kind === 'later') return ['규칙 등록 미룸(--memory later). 다음 인자 없는 호출에서 묻는다'];
   if (plan.dir) fs.mkdirSync(plan.dir, { recursive: true });
   const out = plan.steps.map((s) => (s.info.text.includes(MARKER) ? refreshStep(s) : addStep(s, plan.runtime)));
   return [...out, ...memoryWarnings(plan.memory, project, env)];

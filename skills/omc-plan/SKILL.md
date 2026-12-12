@@ -14,13 +14,13 @@ description: 요구사항 수집부터 다관점 합의까지, 코딩 전에 실
 - **인터뷰 모드** (기본, 모호한 요청): 요구사항을 하나씩 질문하며 수집한다. 코드베이스 사실은 물어보기 전에 먼저 서브에이전트로 찾아내고, 그 다음 정보가 있는 후속 질문을 한다.
 - **다이렉트 모드** (`--direct`, 상세한 요청): 인터뷰 없이 바로 계획을 만든다.
 - **합의 모드** (`--consensus` / ralplan): Planner 초안 → Architect 검토 → Critic 평가 루프를 Critic 승인까지 반복(최대 5회). 최종 계획에는 ADR(결정/동인/대안/선택 이유/결과/후속)을 포함한다. 고위험 작업은 `--deliberate`로 프리모템 3개 + 확장 테스트 계획(단위/통합/e2e/관측)을 추가한다.
-- **리뷰 모드** (`--review`): 기존 계획 파일을 Critic 관점으로 평가해 APPROVED/REVISE/REJECT 판정을 낸다.
+- **리뷰 모드** (`--review`): 기존 계획 파일을 Critic 관점으로 평가해 APPROVE/ITERATE/REJECT 판정을 낸다.
 
 ### 계획서 형식
 
 - 요구사항 요약, 수락 기준(테스트 가능), 구현 단계(파일 참조 포함), 위험과 완화책, 검증 단계를 포함한다.
 - 합의 모드 최종 출력에는 RALPLAN-DR 요약(원칙, 결정 동인, 대안)과 ADR 섹션을 포함한다.
-- 계획서는 `~/workspace/.omc/plans/`에 저장한다. 승인 전까지 상태는 `pending approval`.
+- 계획서는 `~/workspace/.omc/plans/`에 저장한다 - 다이렉트 모드는 `autopilot-impl.md` 또는 `{name}.md`, 합의/ralplan 모드는 `ralplan-{slug}.md`(slug는 kebab-case 식별자). 초안은 `~/workspace/.omc/drafts/`에 둔다. 승인 전까지 상태는 `pending approval`.
 
 ## Output Contract
 

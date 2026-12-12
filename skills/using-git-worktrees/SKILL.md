@@ -27,10 +27,15 @@ description: "현재 워크스페이스와 격리가 필요한 기능 작업을 
 GIT_DIR=$(cd "$(git rev-parse --git-dir)" 2>/dev/null && pwd -P)
 GIT_COMMON=$(cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P)
 BRANCH=$(git branch --show-current)
+START_HEAD=$(git rev-parse --verify HEAD 2>/dev/null || echo unborn)
+printf 'GIT_DIR=%s\nGIT_COMMON=%s\nBRANCH=%s\nSTART_HEAD=%s\n' "$GIT_DIR" "$GIT_COMMON" "$BRANCH" "$START_HEAD"
 ```
 
-**서브모듈 가드:** `GIT_DIR != GIT_COMMON`은 git 서브모듈 안에서도 참이다.
-"이미 워크트리다"라고 결론짓기 전에 서브모듈이 아닌지 확인한다:
+1a 단계에서 네이티브 도구가 새 워크트리를 만들 경우를 대비해 출력된
+`START_HEAD`(`<START_HEAD>`)를 눈에 보이게 유지한다.
+
+**서브모듈 가드:** "이미 워크트리다"라고 결론짓기 전에 서브모듈이 아닌지
+확인한다:
 
 ```bash
 # 경로가 나오면 서브모듈이다, 워크트리가 아니다 — 일반 레포로 취급
@@ -55,7 +60,47 @@ git rev-parse --show-superproject-working-tree 2>/dev/null
 
 ## 1단계: 격리된 워크스페이스 생성
 
-### 디렉토리 선택
+### 1a. 네이티브 워크트리 도구 (선호)
+
+상대방이 격리된 워크스페이스를 요청했다(0단계 동의). 워크트리를 만들 수단이
+이미 있는가? `EnterWorktree`나 `create_worktree` 같은 이름의 도구,
+`/worktree` 커맨드, `--worktree` 플래그일 수 있다. 있으면 쓰고(도구가 베이스
+ref나 리비전을 받으면 `<START_HEAD>`를 전달), 2단계 전에 베이스 커밋을
+검증한다.
+
+네이티브 도구는 디렉토리 배치·브랜치 생성·정리를 자동으로 처리한다. 네이티브
+도구가 있는데 `git worktree add`를 쓰면 하네스가 보거나 관리할 수 없는 유령
+상태가 생긴다.
+
+**새 워크트리에서 작업한다.** 어떤 도구는 세션을 그 안으로 옮기고
+(`EnterWorktree`가 그렇다), 어떤 도구(`create_worktree`)는 현재 체크아웃에
+둔 채 새 경로를 반환한다. 아래 베이스 검사, 2단계, 3단계, 모든 작업을 시작한
+체크아웃이 아니라 그 새 워크트리 경로에서 실행한다.
+
+**2단계 전에 베이스 커밋을 검증한다.** `<START_HEAD>`가 `unborn`이면 이
+검사를 건너뛴다. 네이티브 도구가 `<START_HEAD>`가 아니라 원격 기본 브랜치에서
+새 워크트리를 시작해, 방금 쓴 계획 같은 푸시 안 된 로컬 커밋을 뒤에 남길 수
+있다. 새 워크트리에서 실행한다:
+
+```bash
+if [ "$(git rev-parse HEAD)" != "<START_HEAD>" ]; then
+    if git merge-base --is-ancestor HEAD "<START_HEAD>"; then
+        git merge --ff-only "<START_HEAD>"
+    elif ! git merge-base --is-ancestor "<START_HEAD>" HEAD; then
+        echo "DIVERGED: worktree=$(git rev-parse --short HEAD) start=<START_HEAD>"
+    fi
+fi
+```
+
+`DIVERGED:`가 출력되면(또는 `git merge --ff-only`가 실패하면) 무엇이든
+리셋하기 전에 멈추고 어느 커밋 위에 쌓을지 상대방에게 묻는다. 아니면 2단계로
+계속한다.
+
+네이티브 워크트리 도구가 없을 때만 1b로 진행한다.
+
+### 1b. Git 워크트리 폴백
+
+#### 디렉토리 선택
 
 우선순위 순. 명시적 사용자 선호가 관측된 파일시스템 상태보다 항상 우선한다.
 
@@ -70,13 +115,17 @@ git rev-parse --show-superproject-working-tree 2>/dev/null
 
 #### 안전 검증 (프로젝트 로컬 디렉토리만)
 
-**디렉토리가 ignored인지 반드시 검증:**
+선택된 디렉토리가 레포 밖이면 이 검사를 건너뛴다(예: 지시에 선언된 외부
+경로 - `git check-ignore`는 레포 밖에서 128로 종료한다).
+
+**프로젝트 로컬 디렉토리가 ignored인지 워크트리 생성 전에 반드시 검증한다**
+(위에서 선택한 프로젝트 로컬 디렉토리로 치환, 예: `.worktrees`):
 
 ```bash
-git check-ignore -q .worktrees 2>/dev/null || git check-ignore -q worktrees 2>/dev/null
+git check-ignore -q "<project-local-worktree-dir>/"
 ```
 
-**ignored가 아니면:** .gitignore에 추가하고 커밋한 뒤 진행한다.
+**ignored가 아니면(종료 코드 1):** `.gitignore`에 추가하고 커밋한 뒤 진행한다.
 
 **이유가 중요:** 워크트리 내용을 레포에 커밋해버리는 사고를 막는다.
 
@@ -84,10 +133,10 @@ git check-ignore -q .worktrees 2>/dev/null || git check-ignore -q worktrees 2>/d
 
 ```bash
 # 선택된 위치 기준 경로
-path="$LOCATION/$BRANCH_NAME"
+worktree_path="$LOCATION/$BRANCH_NAME"
 
-git worktree add "$path" -b "$BRANCH_NAME"
-cd "$path"
+git worktree add "$worktree_path" -b "$BRANCH_NAME"
+cd "$worktree_path"
 ```
 
 **샌드박스 폴백:** `git worktree add`가 권한 에러(샌드박스 거부)로 실패하면,
@@ -107,7 +156,7 @@ if [ -f Cargo.toml ]; then cargo build; fi
 
 # Python
 if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-if [ -f pyproject.toml ]; then poetry install; fi
+if [ -f poetry.lock ] || grep -q '\[tool\.poetry\]' pyproject.toml 2>/dev/null; then poetry install; fi
 
 # Go
 if [ -f go.mod ]; then go mod download; fi
@@ -148,6 +197,7 @@ npm test / cargo test / pytest / go test ./...
 | 생성 시 권한 에러 | 샌드박스 폴백, 제자리 작업 |
 | 베이스라인 테스트 실패 | 실패 보고 + 질문 |
 | package.json/Cargo.toml 없음 | 의존성 설치 건너뛰기 |
+| 계획이 여러 레포에 걸침 | 각 레포에 같은 브랜치 이름으로 워크트리 생성 |
 
 ## 흔한 합리화
 

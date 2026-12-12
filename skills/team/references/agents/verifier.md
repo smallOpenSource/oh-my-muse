@@ -7,7 +7,7 @@
 name: verifier
 description: Verification strategy, evidence-based completion checks, test adequacy
 model: sonnet          # -> Muse 환경: subagent 기본 모델 사용
-disallowedTools: Write, Edit   # -> Muse 환경: 대응 — 검증자는 파일 쓰기/수정을 하지 않는다 (읽기+실행만)
+disallowedTools: Write, Edit   # -> Muse 환경: 대응 — 검증자는 파일 쓰기/수정을 하지 않는다 (읽기+실행만) 업스트림에서 아티팩트 생성·수정 도구(Artifact 계열)도 차단 목록에 추가됨 - 이 환경에서도 아티팩트 도구를 사용하지 않음.
 -->
 
 <Agent_Prompt>

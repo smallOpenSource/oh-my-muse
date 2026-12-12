@@ -28,6 +28,7 @@ description: "외부 CLI(Claude/Codex/Gemini/Grok/Cursor/Muse) 관점의 어드�
 ## Operating Rules
 
 - 한계: 원본의 외부 모델 CLI 라우팅(Claude/Codex/Gemini/Antigravity/Grok/Cursor/Muse)과 `omc ask` 래퍼는 이 환경에서 **동작 불가**. `codex`, `gemini`, `cursor-agent`, `muse` 등 raw CLI를 직접 실행해도 외부 모델이 답하지 않는다.
+- 업스트림 갱신 메모: 원본 기준 Antigravity(`agy`)는 macOS·Linux·Windows 모두 지원으로 바뀌었으나, 이 환경의 외부 CLI 불가 판정과 병렬 서브에이전트 대체는 그대로다.
 - 대안: 위 Workflow의 병렬 서브에이전트 관점 검토. "외부 모델의 답변"이라는 표현을 쓰지 말고, 관점별 내부 검토임을 명시한다.
 - 아티팩트 저장: 원본 `.omc/artifacts/ask/<provider>-<slug>-<timestamp>.md` → `~/workspace/` 하위 작업 디렉터리에 관점별 결과를 저장.
 - commands/ask.md 흡수: 해당 파일은 스킬 읽기로의 단순 디스패처라 본문 내용 없음. 트리거 매핑(`/oh-my-claudecode:ask <provider> <질문>` → 채팅 "xxx 관점에서 답해줘")만 이 description에 반영.

@@ -147,6 +147,82 @@ test("상세 줄은 남기고 OMC 갱신 안내 두 줄은 뺌", () => {
   assert.deepEqual(lines.slice(1), [AGENT_LINE]);
 });
 
+// OMC 5.8.x's payload warning measures the transcript file (about 2.5 to 3 times the request); with PL known the
+// wrapper swaps it for one from PL's bytes at PL's colour steps (70%, 85% of 32 MiB).
+const OMC_WARN = "[!] payload est ~28 MB / 32 MB - consider /compact soon";
+const OMC_CRIT = "\x1b[31m\x1b[1m[!!] payload est ~30 MB / 32 MB - compact may fail; consider new session\x1b[0m";
+const MiB = 1024 * 1024;
+const belowOf = (out) => plain(out).split("\n").filter(Boolean).slice(1);
+
+test("PL 이 있으면 OMC 의 payload 경고 줄을 빼고, 70% 아래면 경고 줄이 없음", () => {
+  for (const omcLine of [OMC_WARN, OMC_CRIT]) {
+    const out = renderWith({ omc: omcOut({}, [AGENT_LINE, omcLine, ...HINTS]), payloadBytes: 9.5 * MiB });
+    assert.deepEqual(belowOf(out), [AGENT_LINE], omcLine);
+  }
+});
+
+test("PL 이 70% 이상이면 그 자리에 PL 기준 [!] 경고, 85% 이상이면 [!!]", () => {
+  const warn = renderWith({ omc: omcOut({}, [AGENT_LINE, OMC_CRIT, ...HINTS]), payloadBytes: 23.1 * MiB });
+  assert.deepEqual(belowOf(warn), [AGENT_LINE, "[!] payload ~23.1 MB / 32 MB - consider /compact soon"]);
+  assert.match(warn, /\x1b\[1;33m\[!\] payload ~23\.1 MB/, "노랑");
+  const crit = renderWith({ omc: omcOut({}, [OMC_WARN, AGENT_LINE]), payloadBytes: 28 * MiB });
+  assert.deepEqual(belowOf(crit), ["[!!] payload ~28.0 MB / 32 MB - compact may fail; consider new session", AGENT_LINE], "OMC 줄이 있던 자리");
+  assert.match(crit, /\x1b\[1;38;5;213m\[!!\]/, "분홍");
+  const noOmc = renderWith({ omc: omcOut({}, [AGENT_LINE]), payloadBytes: 27.5 * MiB });
+  assert.deepEqual(belowOf(noOmc), [AGENT_LINE, "[!!] payload ~27.5 MB / 32 MB - compact may fail; consider new session"], "OMC 줄이 없어도 PL 이 85% 를 넘으면 경고");
+});
+
+test("경고 단계는 PL 색과 같은 경계: 69% 없음, 70% [!], 84% [!], 85% [!!]; 상세 줄 가운데 자리에 다시 넣음", () => {
+  const at = (pct) => Math.ceil((pct / 100) * 32 * MiB);
+  const two = [AGENT_LINE, OMC_WARN, "└─ R review  later  (t2)"];
+  const kinds = [69, 70, 84, 85].map((p) => belowOf(renderWith({ omc: omcOut({}, two), payloadBytes: at(p) })));
+  assert.deepEqual(kinds[0], [AGENT_LINE, "└─ R review  later  (t2)"]);
+  assert.match(kinds[1][1], /^\[!\] payload ~22\.4 MB/);
+  assert.match(kinds[2][1], /^\[!\] payload ~26\.9 MB/);
+  assert.match(kinds[3][1], /^\[!!\] payload ~27\.2 MB/);
+  for (const k of kinds.slice(1)) assert.equal(k.length, 3, "가운데 자리, 줄 수 그대로");
+});
+
+// The rows after the agent line (the main line above it may itself be wrapped), with and without colour.
+const warningRows = (out) => {
+  const rows = out.split("\n").filter(Boolean);
+  return rows.slice(rows.map(plain).indexOf(AGENT_LINE) + 1);
+};
+const WARN_TEXT = "[!] payload ~23.1 MB / 32 MB - consider /compact soon";
+const CRIT_TEXT = "[!!] payload ~28.0 MB / 32 MB - compact may fail; consider new session";
+const warnAt = (bytes, env) => warningRows(renderWith({ omc: omcOut({}, [AGENT_LINE, OMC_WARN]), payloadBytes: bytes, env }));
+
+test("payload 경고 줄: 넓은 터미널(120)과 폭을 모를 때는 한 줄", () => {
+  for (const env of [{ COLUMNS: "120" }, {}]) {
+    assert.deepEqual(warnAt(23.1 * MiB, env).map(plain), [WARN_TEXT], JSON.stringify(env));
+    assert.deepEqual(warnAt(28 * MiB, env).map(plain), [CRIT_TEXT], JSON.stringify(env));
+  }
+});
+
+test("payload 경고 줄: 폭을 넘으면 ' - ' 자리에서 나누고, 그래도 넘으면 단어 경계에서 나눔(각 줄 같은 색)", () => {
+  const cases = [
+    ["60", 28 * MiB, ["[!!] payload ~28.0 MB / 32 MB", "compact may fail; consider new session"], `1;38;5;213`],
+    ["60", 23.1 * MiB, [WARN_TEXT], "1;33"],
+    ["40", 23.1 * MiB, ["[!] payload ~23.1 MB / 32 MB", "consider /compact soon"], "1;33"],
+    ["40", 28 * MiB, ["[!!] payload ~28.0 MB / 32 MB", "compact may fail; consider new", "session"], `1;38;5;213`],
+  ];
+  for (const [cols, bytes, want, color] of cases) {
+    const rows = warnAt(bytes, { COLUMNS: cols });
+    assert.deepEqual(rows.map(plain), want, `COLUMNS ${cols}`);
+    const max = Number(cols) - 4;
+    for (const r of rows) {
+      assert.ok(width(r) <= max, `${width(r)} > ${max}: ${plain(r)}`);
+      assert.ok(r.startsWith(`\x1b[${color}m`) && r.endsWith("\x1b[0m"), `COLUMNS ${cols} colour: ${JSON.stringify(r)}`);
+    }
+  }
+});
+
+test("PL 이 없으면(payload-mon 꺼짐) OMC 의 payload 경고 줄을 그대로 둠", () => {
+  const out = renderWith({ omc: omcOut({}, [AGENT_LINE, OMC_WARN, ...HINTS]) });
+  assert.deepEqual(belowOf(out), [AGENT_LINE, OMC_WARN]);
+  assert.doesNotMatch(firstLine(out), /PL:/);
+});
+
 test("OMC 출력이 없으면 [OMC HUD] no output 한 줄", () => {
   assert.equal(renderWith({ omc: "\n" }), "[OMC HUD] no output\n");
 });

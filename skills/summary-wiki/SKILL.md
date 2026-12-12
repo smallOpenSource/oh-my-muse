@@ -88,6 +88,8 @@ echo "$PAGES" | xargs cksum | cksum      # 위키 지문. 4단계에서 대조�
 
 **개수 대조.** 열거 수와 digest 절 개수가 같아야 한다. 다르면 digest는 미완성이다 — 차액을 찾아 채우기 전까지 보고하지 마라.
 
+**lint 대조.** `node ~/workspace/skills/append_wiki/wiki.mjs wiki_lint`로 OMC `wiki_lint`와 같은 보고를 받아 열거와 대조한다. 어느 경로로 대조했는지 보고에 적는다. `wiki_lint`는 `log.md`에 한 항목을 덧붙이므로, 완전한 읽기 전용이 필요한 실행에서는 이 대조를 건너뛰고 그 사실을 적는다.
+
 ```bash
 echo "$PAGES" | wc -l              # 열거 수
 grep -c '^## ' docs/wiki-digest.md # digest 절 수

@@ -60,7 +60,7 @@ description: "다단계 작업의 스펙·요구사항이 있을 때, 코드에 
 # [Feature Name] 구현 계획
 
 > **에이전트 작업자에게:** 필수 하위 스킬: 이 계획을 태스크 단위로 구현할 때는
-> subagent-driven-development (권장) 또는 executing-plans 스킬을 사용하라.
+> subagent-driven-development 또는 executing-plans 스킬을 사용하라.
 > 단계는 추적용 체크박스(`- [ ]`) 문법을 사용한다.
 
 **Goal:** [무엇을 만드는지 한 문장]
@@ -98,7 +98,7 @@ description: "다단계 작업의 스펙·요구사항이 있을 때, 코드에 
 
 **Files:**
 - Create: `exact/path/to/file.py`
-- Modify: `exact/path/to/existing.py:123-145`
+- Modify: `exact/path/to/existing.py`
 - Test: `tests/exact/path/to/test.py`
 
 **Interfaces:**
@@ -135,7 +135,7 @@ Expected: PASS
 
 ```bash
 git add tests/path/test.py src/path/file.py
-git commit -m "feat: add specific feature"
+git commit -m "add specific feature"
 ```
 ````
 

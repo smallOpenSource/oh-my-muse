@@ -233,8 +233,8 @@ helper1, helper2, step3, pattern4
 - [ ] 합리화/실패의 패턴 파악
 
 **GREEN - 최소 스킬 쓰기:**
-- [ ] 이름은 영문자·숫자·하이픈만
-- [ ] 필수 `name`·`description` YAML frontmatter (총 1024자 이내)
+- [ ] `name`은 소문자 영문·숫자·하이픈만 (앞뒤 하이픈·연속 하이픈 금지), 디렉토리 이름과 일치, 최대 64자
+- [ ] 필수 `name`·`description` YAML frontmatter (`description` 최대 1024자, [스펙](https://agentskills.io/specification) 참조)
 - [ ] description은 "사용 시..."로 시작, 구체적 트리거/증상
 - [ ] description은 3인칭
 - [ ] 검색용 키워드를 곳곳에 (에러, 증상, 도구)

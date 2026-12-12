@@ -1,3 +1,5 @@
+> 레거시 주의 (2026-12-12): 아래 VIDEO_TIER·STILLS_SOURCE의 외부 API(Higgsfield·Seedance·Monid) 지시는 현행이 아니다. 생성은 SKILL.md의 내장 media 파이프라인 적응을 따른다. 이 파일은 인테이크 체크리스트와 프롬프트 템플릿 용도로만 쓴다.
+
 # Prompt templates & intake
 
 Everything here is fill-in-the-slots. Keep the **style preamble** byte-for-byte identical

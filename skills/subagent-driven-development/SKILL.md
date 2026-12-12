@@ -67,15 +67,18 @@ digraph when_to_use {
 using-git-worktrees 스킬로 격리된 워크스페이스를 확보하거나 기존 것을 확인한다.
 상대방의 명시적 동의 없이 main/master에서 구현을 시작하지 않는다.
 
+Task 1을 파견하기 전에 [references/branch-guard.md](references/branch-guard.md)를
+읽고 따른다.
+
 대화 기억은 압축을 견디지 못한다. 실제 세션에서 자리를 잃은 컨트롤러가 완료된
 태스크 시퀀스 전체를 다시 파견했다 — 관찰된 가장 비싼 실패다. 진행 상황은
 todo만이 아니라 장부 파일로 추적한다.
 
-- 각 계획은 워크스페이스를 소유한다: 시작 시 이 스킬의 `bash scripts/sdd-workspace PLAN_FILE` — 계획의 git-ignored 디렉토리(`<repo-root>/.superpowers/sdd/<plan-basename>/`) 경로 출력. 다른 계획의 디렉토리는 읽지도 쓰지도 않는다.
+- 각 계획은 워크스페이스를 소유한다: 시작 시 실행 중인 작업 트리에서 절대 경로로 이 스킬의 `bash scripts/sdd-workspace PLAN_FILE` - 계획의 git-ignored 디렉토리(`<repo-root>/.superpowers/sdd/<plan-basename>/`) 경로 출력. 다른 계획의 디렉토리는 읽지도 쓰지도 않는다.
 - `<workspace>/progress.md` 장부 확인. 장부가 있으면 [references/resuming.md](references/resuming.md)를 다른 무엇보다 먼저 읽는다: 누구의 장부인지, 어디서 재개하는지 알려준다.
 - 장부 첫 줄: `# SDD ledger — plan: <plan file path>`.
 - 장부는 복구 지도다: 장부가 가리키는 커밋은 git에 있다 — 컨텍스트가 만든 기억이 사라져도. 압축 뒤에는 내 기억보다 장부와 `git log`를 믿는다.
-- `git clean -fdx`는 워크스페이스를 파괴한다 (git-ignored 스크래치). 그런 일이 생기면 `git log`에서 복구한다.
+- `git clean -fdx`는 워크스페이스를 파괴한다 (git-ignored 스크래치). 그런 일이 생기면 완료된 태스크는 `git log`에서 복구한다. 판결과 보류된 minor는 git에 없다: 사라진다.
 - 계획서를 한 번 읽고, 스펙도 읽고, 태스크마다 todo를 만든다.
 
 Task 1 파견 전, [references/preflight.md](references/preflight.md)를 읽고 그
@@ -114,7 +117,7 @@ Task 1 파견 전, [references/preflight.md](references/preflight.md)를 읽고 
 
 파견 전 BASE(`git rev-parse HEAD`)를 기록한다 — 리뷰 패키지와 수정 라운드 diff가 쓴다.
 
-- **태스크 브리프:** 파견 전 이 스킬의 `bash scripts/task-brief PLAN_FILE N` — 태스크 전체 텍스트를 고유 이름 파일로 추출해 경로를 출력한다. 브리프가 요구사항의 단일 출처로 남는다. 디스패치 프롬프트 구성: (1) 이 태스크가 프로젝트에서 어디인지 한 줄, (2) 브리프 경로 — "먼저 읽어라. 정확한 값을 그대로 쓸 요구사항이다", (3) 브리프가 알 수 없는 이전 태스크의 인터페이스·결정, (4) 내가 발견한 모호함의 해소, (5) 보고서 파일 경로와 보고서 계약. 정확한 값(숫자·문자열·시그니처·테스트 케이스)은 브리프에만 있다. 서브에이전트에게 전체 계획서를 읽히지 않는다.
+- **태스크 브리프:** 파견 전 실행 중인 작업 트리에서 절대 경로로 이 스킬의 `bash scripts/task-brief PLAN_FILE N` - 계획서 머리말(전역 제약이 모든 태스크를 구속한다)과 태스크 전체 텍스트를 고유 이름 파일로 쓰고 경로를 출력한다. 브리프가 요구사항의 단일 출처로 남는다. 디스패치 프롬프트 구성: (1) 이 태스크가 프로젝트에서 어디인지 한 줄, (2) 브리프 경로 — "먼저 읽어라. 정확한 값을 그대로 쓸 요구사항이다", (3) 브리프가 알 수 없는 이전 태스크의 인터페이스·결정, (4) 내가 발견한 모호함의 해소, (5) 보고서 파일 경로와 보고서 계약. 정확한 값(숫자·문자열·시그니처·테스트 케이스)은 브리프에만 있다. 서브에이전트에게 전체 계획서를 읽히지 않는다.
 - **보고서 파일:** 브리프 뒤에 이름을 붙인다 (브리프 `…/task-N-brief.md` → 보고서 `…/task-N-report.md`). 구현자는 전체 보고서를 그곳에 쓰고, 상태·커밋·한 줄 테스트 요약·우려만 반환한다.
 - 디스패치 프롬프트는 한 태스크를 설명한다, 세션 히스토리를 아니다. 누적 요약을 붙이지 않는다 — 새 서브에이전트에게 필요한 것은 태스크, 닿는 인터페이스, 전역 제약뿐이다.
 - 디스패치에는 no-subagents 계약을 싣는다 (구현자 템플릿에 있음): 구현자는 서브에이전트를 파견하지 않는다 — 헬퍼도, 리뷰어도. 리뷰는 보고서 뒤에 내가 파견한다.
@@ -132,7 +135,7 @@ Task 1 파견 전, [references/preflight.md](references/preflight.md)를 읽고 
 
 ### 2. 보고서 처리
 
-**DONE:** 리뷰 패키지 생성 (`bash scripts/review-package PLAN_FILE BASE HEAD` — 파견 전 기록한 BASE를 쓴다, `HEAD~1` 금지) 후 태스크 리뷰어를 파견한다.
+**DONE:** 리뷰 패키지 생성 (실행 중인 작업 트리에서 절대 경로로 `bash scripts/review-package PLAN_FILE BASE HEAD` - 쓴 고유 파일 경로를 출력한다. BASE는 파견 전 기록한 커밋이다. `HEAD~1` 금지 - 다중 커밋 태스크의 마지막 커밋만 남기고 조용히 버린다) 후 출력된 경로로 태스크 리뷰어를 파견한다.
 
 **DONE 외 상태** (DONE_WITH_CONCERNS, NEEDS_CONTEXT, BLOCKED): 그때마다
 [references/handling-reports.md](references/handling-reports.md)를 읽고 따른다.
@@ -145,7 +148,7 @@ Task 1 파견 전, [references/preflight.md](references/preflight.md)를 읽고 
 건너뛰지 말고, 스펙 준수·태스크 품질 두 판정 없는 보고서를 받지 않는다.
 구현자 자기 리뷰는 태스크 리뷰를 대체하지 않는다 — 둘 다 필요하다.
 
-- 리뷰어에게 diff를 파일로 준다: `bash scripts/review-package PLAN_FILE BASE HEAD`를 실행하고 출력된 경로를 넘긴다. 파견 전 기록한 BASE를 쓴다 — `HEAD~1` 금지. diff 파일 없이 태스크 리뷰어를 파견하지 않는다.
+- 리뷰어에게 diff를 파일로 준다: 실행 중인 작업 트리에서 절대 경로로 `bash scripts/review-package PLAN_FILE BASE HEAD`를 실행하고 출력된 경로를 넘긴다 (bash가 없으면 해당 범위의 `git log`, `git diff --stat`, `git diff -U10`을 고유 이름 파일 하나로 리다이렉트). 출력은 내 컨텍스트에 들어오지 않고, 리뷰어는 커밋 목록·stat 요약·컨텍스트 포함 전체 diff를 한 번의 읽기로 본다. 파견 전 기록한 BASE를 쓴다 — `HEAD~1` 금지. diff 파일 없이 태스크 리뷰어를 파견하지 않는다.
 - **리뷰어 입력:** 브리프 파일, 보고서 파일, 리뷰 패키지의 세 경로 + 태스크를 묶는 전역 제약.
 - 전역 제약 블록이 리뷰어의 주의 렌즈다. 계획서의 Global Constraints 섹션이나 스펙에서 구속 요구사항을 그대로 복사한다: 정확한 값·형식, 컴포넌트 간 관계.
 - 이유 없는 열린 지시("모든 사용처 확인", "유용하면 레이스 테스트")를 붙이지 않는다.

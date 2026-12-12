@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { privateIPv4, dataLabel, loadConfig, writeAtomic, writeNew, readRegular, UsageError } from './pm-config.mjs';
+import { privateIPv4, dataLabel, loadConfig, noBom, writeAtomic, writeNew, readRegular, UsageError } from './pm-config.mjs';
 import { workflowRoots } from './pm-sources.mjs';
 import { memoryWarnings } from './pm-memory.mjs';
 
@@ -770,18 +770,49 @@ export async function stop(ctx, io) {
   return 1;
 }
 
-// 탭 자료 유무 줄. 읽지 못하거나 JSON 이 아닌 파일은 깨짐(check 로 확인).
-function tabData(dataDir) {
+// 탭 자료 유무 줄. 읽지 못하거나 JSON 이 아닌 파일은 깨짐(check 로 확인). BOM 은 check, 화면과 같이 뗀다.
+// config.json 의 wbsAsk 가 false 이면 WBS 없음 뒤에 (묻지 않음): 인자 없는 호출이 WBS 단계를 건너뜀.
+// wbsAsk 가 참거짓이 아니면(문자열 "false", 0, null) (wbsAsk 값 오류): 묻지 않고 값 고침을 안내.
+function tabData(ctx) {
+  const dataDir = ctx.dataDir;
   const has = (f) => {
     try {
-      JSON.parse(readRegular(path.join(dataDir, f)));
+      JSON.parse(noBom(readRegular(path.join(dataDir, f))));
       return '있음';
     } catch (e) {
       return e.code === 'ENOENT' ? '없음' : '깨짐';
     }
   };
-  return `진척도 ${has('items.json')}, 구현요건 ${has('req-spec.json')}, workflow ${has('flow.json')}, 구성도 ${has('arch.json')}, ADR ${has('adr.json')}`;
+  const wbs = has('wbs.json');
+  let quiet = '';
+  if (wbs === '없음') {
+    const { config, errors } = loadConfig(ctx);
+    if (errors.some((e) => e.path === '$.wbsAsk')) quiet = '(wbsAsk 값 오류)';
+    else if (config.wbsAsk === false) quiet = '(묻지 않음)';
+  }
+  return `진척도 ${has('items.json')}, 구현요건 ${has('req-spec.json')}, workflow ${has('flow.json')}, 구성도 ${has('arch.json')}, ADR ${has('adr.json')}, WBS ${wbs}${quiet}`;
 }
+
+// 갱신 규칙 줄의 값. state.json 의 memory.kind 가 later(init --memory later, 스냅샷만 만든 자료 폴더)일 때만 있고, 규칙을
+// 등록했거나 none 이면 null(그 자료 폴더의 status 출력은 그대로). config.json 의 ruleAsk 가 false 이면 (묻지 않음),
+// 참거짓이 아니면 (ruleAsk 값 오류), 그 밖은 (묻기): 인자 없는 호출이 규칙 등록을 한 번 묻는다.
+function ruleData(ctx) {
+  let memory;
+  try {
+    memory = JSON.parse(noBom(readRegular(path.join(ctx.dataDir, 'state.json')))).memory;
+  } catch {
+    return null;
+  }
+  if (!memory || memory.kind !== 'later') return null;
+  const { config, errors } = loadConfig(ctx);
+  if (errors.some((e) => e.path === '$.ruleAsk')) return '미등록(ruleAsk 값 오류)';
+  return config.ruleAsk === false ? '미등록(묻지 않음)' : '미등록(묻기)';
+}
+
+const ruleLineOut = (ctx, io) => {
+  const r = ruleData(ctx);
+  if (r) io.out(`갱신 규칙: ${r}`);
+};
 
 // 서버를 띄운 뒤 config.json 의 port, portStrict, hosts 가 바뀌었으면 경고 한 줄(그 값은 다시 띄워야 적용).
 function restartWarning(ctx, st, io) {
@@ -815,7 +846,8 @@ export async function status(ctx, io) {
   const run = await runningServer(ctx.dataDir);
   if (!run) {
     io.out(`꺼짐(자료 폴더: ${label})`);
-    io.out(`탭 자료: ${tabData(ctx.dataDir)}`);
+    io.out(`탭 자료: ${tabData(ctx)}`);
+    ruleLineOut(ctx, io);
     statusWarnings(ctx, io);
     return 3;
   }
@@ -823,7 +855,8 @@ export async function status(ctx, io) {
   io.out(`실행 중: ${urlOf(LOOPBACK, st.port)} (PID ${st.pid})`);
   io.out(`주소: ${(st.hosts || [LOOPBACK]).join(', ')}`);
   io.out(`자료 폴더: ${label}`);
-  io.out(`탭 자료: ${tabData(ctx.dataDir)}`);
+  io.out(`탭 자료: ${tabData(ctx)}`);
+  ruleLineOut(ctx, io);
   io.out(`시작: ${info.startedAt || st.startedAt || '알 수 없음'}`);
   io.out(`요청: ${info.requests ?? 0}, 마지막 요청: ${info.lastRequestAt || '없음'}, 마지막 오류: ${info.lastErrorAt || '없음'}`);
   if (typeof info.logWarning === 'string') io.err(`경고: ${info.logWarning.replace(/[\u0000-\u001f\u007f]/g, '')}`);

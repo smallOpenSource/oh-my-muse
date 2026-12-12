@@ -76,6 +76,13 @@ node "<이 스킬 디렉터리 절대경로>/assets/codex-status-line.mjs" statu
   - `%` 는 70% 미만 초록, 85% 미만 노랑, 그 이상 분홍(256색 213)
   - `<mb>` 는 32MB 대비 같은 기준
 - OMC 는 ctx 가 80% 를 넘으면 뒤에 `COMPRESS?`, `CRITICAL` 을 붙인다. 래퍼는 이 글자를 빼고 색으로만 보인다.
+- OMC 5.8.x 의 payload 경고 줄(`[!] payload est ~28 MB / 32 MB - ...`)은 세션 기록 파일의 바이트를 센다. 줄 메타데이터, 도구 결과 원본 사본, 훅 기록까지 세므로 실제 요청보다 2.5~3배 크다. `PL:` 이 있으면 래퍼가 그 줄을 빼고, PL 이 32MB 의 70% 이상일 때만 같은 자리에 PL 기준 경고를 낸다.
+  - 70% 이상: 노랑 `[!] payload ~23.1 MB / 32 MB - consider /compact soon`
+  - 85% 이상: 분홍 `[!!] payload ~28.0 MB / 32 MB - compact may fail; consider new session`
+  - OMC 가 그 줄을 내지 않았으면(설정으로 뺐거나 줄 수 한도로 잘림) PL 기준 경고는 상세 줄 맨 끝에 붙는다.
+  - 크기는 PL 과 같은 MiB 값이다(OMC 의 줄은 10진 MB).
+  - 래퍼가 화면 폭을 알고 경고 줄이 그 폭을 넘으면 ` - ` 자리에서 두 줄로 나눈다(두 줄 모두 같은 색). 그래도 넘는 줄은 단어 사이에서 더 나눈다. 폭을 모르면 한 줄이다.
+  - `PL:` 이 없으면(payload-mon 꺼짐, 기록 경로가 없거나 읽지 못함) OMC 의 줄을 그대로 둔다.
 - ralph, autopilot, `agents:<n>`(실행 중인 에이전트) 같은 OMC 상태 칸은 활성일 때만 `⚡<skills>` 와 `<cwd>` 사이에 흐리게 나온다.
 - 화면 폭을 넘으면 칸 사이에서 다음 줄로 넘어간다.
 - 둘째 줄부터는 OMC 의 상세 줄(에이전트 목록, todo, 경고)이다. OMC 와 Claude Code 의 갱신 안내 줄은 뺀다.
@@ -149,6 +156,12 @@ node "<이 스킬 디렉터리 절대경로>/scripts/claude-update-last.mjs" off
 4-field 보고: 변경(적용 스크립트·갱신된 settings.json 항목·claude-update-last on/off/status 결과) / Evidence(스크립트 출력·임시파일 정리 확인) / 검증(statusLine 갱신 확인) / Unknown(재시작 전 미반영 등).
 
 ## 함정
+
+- 망분리 DRM 이 OMC 의 로더 템플릿(`scripts/lib/hud-wrapper-template.txt`)을 암호화했으면 그대로 복사하지 않는다.
+  - 읽을 수 있는 글(UTF-8, 탭과 줄바꿈과 ESC 밖의 제어 문자 없음)이 아니면, OMC 마켓플레이스 git 저장소에서 같은 파일을 읽는다. `installed_plugins.json` 에 적힌 설치 커밋을 본다. 판의 태그(`v<판>`)도 보지만, Claude Code 의 마켓플레이스 복제본에는 보통 태그가 없다. 그때 `[!] ... using the same file from the OMC marketplace git repository at <커밋>` 이 나온다.
+  - 그것도 없으면 기존 로더가 있을 때는 `[!] ...; keeping existing hud/omc-hud.mjs` 로 두고, 나머지를 설치한다.
+  - 기존 로더도 없으면 `[x] ...; nothing changed.` 와 종료 1 로 멈춘다. 그 줄을 그대로 보고하고, 평문 OMC 사본이나 DRM 이 걸리지 않는 곳에서의 재설치를 안내한다.
+  - 이 대체 경로는 망분리 PC 에서 실측하지 않았다. git 객체가 DRM 대상이 아니라는 가정이다.
 
 - 다시 설치하면 래퍼와 `hud-config.json` 을 첨부 파일로 덮어쓴다. 손으로 고친 내용은 `.backup.<시각>` 에만 남는다.
 - 도구가 쓴 그대로의 payload-mon, claude-update-last 블록만 다른 래퍼와 바뀌는 내용이 없는 `settings.json` 은 백업하지 않는다. 블록 안을 손으로 고쳤으면 그 래퍼를 백업한다.

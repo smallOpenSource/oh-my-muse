@@ -11,6 +11,19 @@ description: "구현이 끝나고 모든 테스트가 통과한 뒤, 작업을 �
 
 **시작 시 알린다:** "finishing-a-development-branch 스킬을 사용해 작업을 마무리합니다."
 
+## 커밋된 적 없는 파일은 지울 권한이 없다
+
+워크트리에서 커밋된 적 없는 파일(`git status --porcelain`이 나열하는 전부)은
+다른 어디에도 없다: 어느 브랜치에도, git 히스토리에도 없고, 복구할 수 없다.
+어떤 경로로도 직접 지우지 않는다: `rm`도, `git clean`도, `git stash`도,
+`git checkout`/`git restore`도, `git worktree remove --force`도 금지.
+"정리해줘", "워크트리 제거해줘", "브랜치 삭제해줘"는 이 파일들을 포함하지
+않는다. 이 파일들에 대한 상대방의 답만이 포함한다.
+
+물었는데 답이 없으면(질문이 건너뛰어졌거나, 비대화형 세션이거나, 답이
+없거나) 답은 **유지**다: 파일과 그 워크트리를 그대로 두고, 나머지 작업을
+마치고, 파일 목록과 질문으로 턴을 끝낸다.
+
 ## 1단계: 테스트 검증
 
 프로젝트 전체 테스트 스위트 실행 (`npm test` / `cargo test` / `pytest` / `go test ./...`).
@@ -26,6 +39,27 @@ GIT_DIR=$(cd "$(git rev-parse --git-dir)" 2>/dev/null && pwd -P)
 GIT_COMMON=$(cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P)
 WORKTREE_PATH=$(git rev-parse --show-toplevel)
 ```
+
+`GIT_DIR != GIT_COMMON`이면 이 워크트리에만 있는 파일을 나열한다:
+
+```bash
+git status --porcelain -uall
+```
+
+무엇이든 출력되면 상대방이 그 파일들의 처분을 정할 때까지 워크트리를 정리할
+수 없다(6단계 참조). 테스트와 선택된 통합은 그래도 진행할 수 있다.
+
+superpowers 자체 계획 워크스페이스와 영속 브레인스토밍 세션은 스스로를
+ignore하므로 `git status`가 생략하고, 6단계의 `git worktree remove`가 거부
+없이 삭제한다. 워크트리 최상단에서 살아남은 디렉토리도 확인한다:
+
+```bash
+find .superpowers/sdd .superpowers/brainstorm -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true
+```
+
+출력되는 각 디렉토리(미완성 또는 형제 계획 워크스페이스, 영속된
+`--project-dir` 브레인스토밍 세션)는 위 `git status` 목록과 함께 취급하며,
+상대방이 정할 때까지 정리를 멈춘다(6단계 참조).
 
 어떤 메뉴를 보여줄지와 정리 방식을 결정한다:
 
@@ -107,6 +141,10 @@ git push -u origin <feature-branch>
 또는 푸시 시 출력되는 생성 URL. 레포의 PR 템플릿·관례가 있으면 따르고, URL을
 상대방에게 보고한다.
 
+계획 실행자의 최종 메시지가 미룬 마이너 항목이나 보류된 발견을 나열했다면,
+그 줄들을 PR 설명의 "Deferred items" 아래에 복사한다: 상대방이 검토하는
+곳이 거기이고, 세션보다 오래 남는다.
+
 워크트리는 유지한다 — PR 피드백을 그곳에서 반영한다.
 
 ### 옵션 3: 그대로 두기
@@ -147,35 +185,45 @@ git branch -D <feature-branch>
 
 **`GIT_DIR == GIT_COMMON`:** 일반 레포, 정리할 워크트리 없음. 끝.
 
-**`WORKTREE_PATH`가 `.worktrees/` 또는 `worktrees/` 아래:** superpowers가 만든
-워크트리 — 우리가 정리한다:
+**`WORKTREE_PATH`가 `.worktrees/` 또는 `worktrees/` 아래, 또는 지시가 선언한
+워크트리 디렉토리 아래:** superpowers가 만든 워크트리 — 우리가 정리한다:
+
+아래 블록은 2단계 검사 두 개를 `"$WORKTREE_PATH"` 대상으로 다시 실행해
+(`git -C "$WORKTREE_PATH" status --porcelain -uall`과
+`find "$WORKTREE_PATH/.superpowers/sdd" "$WORKTREE_PATH/.superpowers/brainstorm" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true`)
+둘 다 아무것도 출력하지 않을 때만 실행한다(`git worktree remove`는
+`.superpowers/`를 거부 없이 삭제한다):
 
 ```bash
 git worktree remove "$WORKTREE_PATH"
 git worktree prune
 ```
 
-**제거가 거부되면** (수정·untracked 파일 포함): 그 파일들은 그 워크트리에만 있다 —
-커밋 안 된 계획·노트·스크래치. 내 판단으로 `--force` 금지. 무엇이 걸려 있는지
-보여주고 묻는다:
-
-```bash
-git -C "$WORKTREE_PATH" status --porcelain -uall
-```
+**제거가 거부되거나** (수정·untracked 파일 포함) **2단계가 파일을 나열했으면:**
+그 파일들은 그 워크트리에만 있다 — 커밋 안 된 계획·노트·스크래치. 여기서
+정리를 멈춘다. 워크트리와 그 파일, 브랜치를 정확히 그대로 두고 묻는다:
 
 ```
-워크트리 제거 거부 — 커밋된 적 없는 파일:
+머지와 테스트 완료. 워크트리 제거 전에 멈췄습니다. <path>의 아래 파일이
+커밋된 적 없고 다른 어디에도 없기 때문입니다(git 히스토리에 없음):
 
 <file list>
 
-1. 정리 전 <branch>에 커밋
-2. <메인 레포 루트>로 이동
-3. 삭제 (복구 불가)
+a. <branch>에 커밋한 뒤 워크트리 제거
+b. <메인 레포 루트>로 이동한 뒤 워크트리 제거
+c. 영구 삭제
+d. 워크트리를 그대로 두기
 
 어느 쪽인가요?
 ```
 
-선택을 수행한 뒤 워크트리를 제거한다.
+상대방이 고른 선택에만 행동한다. 답이 없으면 (d), 워크트리 유지다. (c) 삭제를
+대신 고르지 않고, 삭제된 파일을 복구 가능하다고 말하지 않는다.
+
+`.superpowers/` 아래 디렉토리는 로컬 스크래치와 목업이지 브랜치 커밋이
+아니다 — <메인 레포 루트>로 이동하거나, 삭제하거나, 워크트리를 그대로 둔다.
+커밋하거나 강제 추가(`git add -f`)하지 않는다. 2단계 검사 두 개가 모두
+아무것도 출력하지 않게 되면 워크트리를 제거한다.
 
 **그 외:** 호스트 환경이 이 워크스페이스를 소유한다 — 그대로 둔다.
 
@@ -197,7 +245,12 @@ git -C "$WORKTREE_PATH" status --porcelain -uall
 | "폐기해달라는 듯이 말했다" | 메뉴는 쓴 그대로 완전하다. 폐기는 상대방이 말 그대로 요청할 때만. |
 | "'응, 없애줘'는 확인이다" | `discard`라는 입력만이 삭제를 승인한다. |
 | "PR이 떴으니 워크트리는 잡동사니다" | PR 피드백은 그 워크트리에서 고친다. 랜딩까지 유지한다. |
-| "이 워크트리도 오래됐으니 같이 정리하자" | `.worktrees/`·`worktrees/` 아래만 정리한다. 나머지는 호스트의 것. |
+| "이 워크트리도 오래됐으니 같이 정리하자" | `.worktrees/`·`worktrees/` 아래, 또는 지시가 선언한 워크트리 디렉토리 아래만 정리한다. 나머지는 호스트의 것. |
 | "제거 거부 — --force는 그냥 정리 마무리다" | 거부는 그 워크트리에만 있는 파일이 있다는 뜻이다. `--force`는 영구 삭제다. 보여주고 묻는다. |
+| "untracked 파일부터 지우면 --force 없이 제거된다" | `--force`와 같은 손실이다. 여기서 `rm`·`git clean`·`git stash`는 전부 삭제다. 목록을 보여주고 묻는다. |
+| "정리하라고 했으니 이 파일들도 포함이다" | 워크트리 정리를 요청한 것이다. 이 파일들은 본 적 없다. 파일에 대해 묻는다. |
+| "물었는데 질문이 건너뛰어졌으니 내 판단대로 한다" | 건너뛰어진 질문은 승인이 아니다. 파일을 유지하고, 워크트리를 두고, 최종 메시지로 묻는다. |
+| "스크래치 노트일 뿐이다" | 그 가치를 알 수 없다. 상대방만이 안다. |
+| "git 히스토리에서 복원할 수 있다" | 커밋된 적 없는 파일은 git 히스토리에 없다. 삭제하면 사라진다. |
 | "베이스 브랜치는 뻔히 main이다" | 갈라진 지점을 확인하거나 묻는다. 잘못된 베이스에 머지하면 되돌리기 비싸다. |
 | "푸시가 거부됐다 — force-push로 해결하자" | 거부된 푸시는 원격이 움직였다는 뜻이다. 조사한다. force-push는 상대방의 명시적 요청에만. |

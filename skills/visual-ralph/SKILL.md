@@ -54,6 +54,7 @@ description: "프론트엔드 UI를 레퍼런스(생성/정적/라이브 URL) �
 
 ### 5. 매 편집 전 Visual Verdict
 이터레이션마다: (1) 현재 스샷을 기록된 viewport/state로 캡처 → (2) 승인 레퍼런스 vs 생성 스샷을 **Visual Verdict**로 비교 → (3) JSON 판정을 권위로 취급 → (4) `score < 90`이면 `differences[]`·`suggestions[]`를 다음 편집 계획으로 → (5) 다음 편집 전 재실행.
+- 스샷과 Visual Verdict는 구현 루프의 슬롭 점검·게이트 기록 전에 끝낸다. 그 뒤에 새 스샷을 찍었으면 슬롭 점검 기록, 게이트, 검토를 다시 한다(작업 트리가 바뀌어 기록과 어긋남). Visual Verdict 점수 `>= 90`은 검토자에게 수용 기준으로 넘긴다.
 판정 형태: `score`·`verdict`·`category_match`·`differences[]`·`suggestions[]`·`reasoning`.
 
 ### 6. 픽셀 diff는 2차 증거로만

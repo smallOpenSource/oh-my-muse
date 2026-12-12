@@ -21,10 +21,14 @@ description: "해야 할 일은 알겠는데 어떤 스킬이 맡는지 모를 �
 | 손 떼고 아이디어에서 코드까지 | `autopilot` |
 | 조율된 병렬 워커가 필요 | `team` (미이식 — `subagent.spawn` 병렬 실행으로 대체, `execute`의 규모 규칙 참조) |
 | 승인된 하나의 작업을 검증된 코드까지 | `execute` |
+| 한 번의 시도가 잘못된 형태를 굳힐 위험 | `arena` |
+| 코드가 함수 경계를 넘음 - 설계끼리 먼저 경쟁해야 함 | `architect` |
+| 끝난 작업이 출하 전에 공격을 받아야 함 | `interrogate` |
 | 말로 결판 안 나는 디자인 질문 | `loft` |
 | 끝난 작업에 판단이 필요 | `omc-review` (원본 스킬명 `review`) |
 | 뭔가 완료됐다고 주장함 | `verify` |
 | 작업이 PR로 착륙함 | `pr` |
+| 열린 PR을 머지 가능 상태까지 몰아야 함 | `babysit` |
 | 이번 실행이 환경에 교훈을 남김 | `refit` — 수동 호출 |
 
 ## 진입로 (메인 루프 밖)
@@ -32,9 +36,21 @@ description: "해야 할 일은 알겠는데 어떤 스킬이 맡는지 모를 �
 | 작업 | 스킬 |
 |---|---|
 | 버그의 근본 원인이 필요 | `debug` — 경쟁 가설 추적은 `trace` |
+| 코드가 왜 이렇게 됐는지가 질문 | `why` |
+| 서브시스템 설명이 필요 | `how` - 수업 형태로는 `teach` |
+| 위험한 변경의 영향 범위(blast radius)를 그려야 함 | `blast-radius` |
+| 같은 에이전트 실수가 반복됨 | `correct` |
+| 긴 자율 작업에 감사 기록이 필요 | `show-me-your-work` |
+| 맞는 번들 스킬이 없음 | `figure-it-out` (앵커로 검증하며 스킬을 설계) |
+| 테스트가 닿지 못하는 속성에 형식 증명이 필요 | `create-formal-verification-skill` - 명세가 어긋났으면 `maintain-formal-verification-skill` |
+| 흐름·프로토콜 버그가 상태 경로로 드러남 | `statechart` |
+| 저장소 자체의 검증 명령을 기록해야 함 | `create-verification-skill` - 명령이 어긋났으면 `maintain-verification-skill` |
+| 역할별 모델 라우팅 설정 | `models` (이 환경은 Muse 전용 - 렌즈·노력 수준 배정으로 대체) |
 | 테스트가 구현을 주도해야 함 | `tdd` |
 | 코드베이스가 점점 바꾸기 어려워짐 | `architecture-survey` |
 | AI 생성 슬롭 정리 | `ai-slop-cleaner` |
+| 측정 수치를 보고·행동 전에 검증해야 함 | `benchmark-checklist` |
+| 위임 브리프에 횡단 판단 가드레일이 필요 | `principles` |
 | 열린 질문에 근거 있는 답이 필요 | `research` — 외부 문서는 `external-context` |
 | 지식이 세션을 넘어 축적돼야 함 | `remember` (`wiki`는 미이식) |
 | 반복 자율 개선 루프 | `self-improve` (미이식) — 목표 원장은 Goals 탭/`user_goal`로 대체 |
@@ -49,6 +65,16 @@ description: "해야 할 일은 알겠는데 어떤 스킬이 맡는지 모를 �
 | 스킬 자체 관리 | `skill` (로컬), `skillify` (세션에서 추출) |
 | 오케스트레이션 상태 조회 | `trace` (추적 레인이기도 함), `graph` (DAG 런타임) |
 | 모드 취소 | `cancel` |
+| 내 PR의 CI가 빨간불 | `fix-ci` - 리뷰 스레드는 `get-pr-comments`, 충돌은 `fix-merge-conflicts` |
+| 사용자가 세션을 놓침 | `ketchup` - 자막 영상으로는 `ketchup-video`, 중단·크래시 뒤에는 `recall` |
+| 브리프가 모호함 | `sharpen` - 시작 전 재생 확인은 `in-your-own-words` |
+| 답변이 너무 빽빽했음 | `bro` |
+| 출하 산문에 기준이 필요 | `technical-writing` - TS 타입 규율은 `typescript-best-practices` |
+| 기간 동안 작성한 작업을 요약해야 함 | `what-did-i-get-done` |
+| 큐가 하나의 스택 PR 체인으로 착륙해야 함 | `stacked-delivery` - 상태 감시는 `babysit` |
+| 측정 목표를 여러 라운드에 걸쳐 끌어올려야 함 | `hillclimb` |
+| 긴 세션의 교훈을 스킬 편집으로 은행에 넣어야 함 | `reflect` - 추출은 `skillify` |
+| 프로젝트를 넘는 개인 행동 프로필이 필요 | `personal-mode` - 단일 사실은 `remember` |
 
 ## Operating Rules
 

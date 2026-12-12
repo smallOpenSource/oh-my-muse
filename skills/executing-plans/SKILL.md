@@ -11,6 +11,10 @@ description: "구현 계획을 이 세션에서 직접 구현자로 실행할 �
 **핵심 원칙:** 계획이 이미 생각을 끝냈다. 정확히 실행하고, 실패를 봤다가 통과한
 테스트로 각 단계를 증명하고, 내 망각을 견디는 기록을 남긴다.
 
+**main에서 절대 금지:** `main`이나 `master`에 있으면 첫 행동은 이 계획을 위한
+브랜치 생성이다 (준비 참조). 상대방이 main을 명시적으로 요구하지 않는 한 이
+계획의 어떤 커밋도 main에 올리지 않는다.
+
 **서술:** 도구 호출 사이에는 한 줄 이내로만 말한다 — 기록은 장부와 도구 결과가 맡는다.
 
 **연속 실행:** 태스크 사이에 상대방에게 확인하지 않는다. 인라인 실행을 고른
@@ -57,12 +61,21 @@ digraph process {
 using-git-worktrees 스킬로 격리된 워크스페이스를 확보하거나 기존 것을 확인한다.
 상대방의 명시적 동의 없이 main/master 브랜치에서 구현을 시작하지 않는다.
 
+**첫 편집 전에 브랜치.** `git branch --show-current` 실행. `main`이나 `master`가
+나오면 어떤 파일도 건드리기 전에 이 계획을 위한 브랜치를 만들고
+(using-git-worktrees 스킬의 워크트리, 최소한 `git switch -c <plan-file-basename>`),
+모든 커밋을 거기에 한다. 정지가 아니다: 허락이 필요 없으니 하고 계속 간다.
+상대방이 main에서 작업하라고 분명히 말했을 때만 main에 커밋한다. "계획 실행해",
+"구현해", "진행해"는 작업 요청이지 main에 올리라는 동의가 아니다. 최종 메시지에
+브랜치명을 밝힌다.
+
 대화 메모리는 압축을 견디지 못한다. 장부 파일에 진행을 기록한다 — todo는 실시간
 뷰이고, 장부가 기록이다.
 
-- 각 계획은 워크스페이스를 소유한다: 시작 시 `../subagent-driven-development/scripts/sdd-workspace PLAN_FILE` 실행 — 계획의 git-ignored 디렉토리(`<repo-root>/.superpowers/sdd/<plan-basename>/`) 경로를 출력한다. 다른 계획의 디렉토리는 읽지도 쓰지도 않는다.
+- 각 계획은 워크스페이스를 소유한다: 시작 시 실행 중인 작업 트리에서 절대 경로로 `bash ../subagent-driven-development/scripts/sdd-workspace PLAN_FILE` 실행 - 계획의 git-ignored 디렉토리(`<repo-root>/.superpowers/sdd/<plan-basename>/`) 경로를 출력한다. 다른 계획의 디렉토리는 읽지도 쓰지도 않는다.
 - `<workspace>/progress.md`에 이 계획의 장부가 있는지 확인한다. 첫 줄이 내 계획서 파일을 가리키면 `Task <N>: complete` 줄이 있는 태스크는 끝난 것이다 — 다시 하지 말고, 그 줄 없는 첫 태스크부터 재개한다.
 - 장부 첫 줄: `# SDD ledger — plan: <plan file path>`.
+- `git clean -fdx`는 워크스페이스를 파괴한다 (git-ignored 스크래치). 그런 일이 생기면 완료된 태스크는 `git log`에서 복구한다. 판결과 보류된 minor는 git에 없다: 사라진다.
 - 계획서·스펙을 읽고 태스크마다 todo를 만든다.
 
 **필수 하위 스킬:** 지금 test-driven-development 스킬을 로드한다. Task 1 전에.
@@ -77,7 +90,7 @@ Task 1 전에 계획서를 충돌 스캔한다: 인터페이스를 공유하는 
 
 ### 1. 태스크 가져오기
 
-- 이 스킬의 `scripts/task-start PLAN_FILE N` 실행 — 브리프 경로와 BASE(태스크 리뷰 범위의 기준 커밋)를 한 번에 출력한다. 모든 태스크의 브리프를 읽는다: 기억은 요약이고 브리프에 정확한 값·시그니처·테스트 케이스가 있다.
+- 실행 중인 작업 트리에서 절대 경로로 이 스킬의 `bash scripts/task-start PLAN_FILE N` 실행 - 브리프 경로와 BASE(태스크 리뷰 범위의 기준 커밋)를 한 번에 출력한다. 모든 태스크의 브리프를 읽는다: 기억은 요약이고 브리프에 정확한 값·시그니처·테스트 케이스가 있다.
 - 태스크의 todo를 in_progress로 표시.
 
 ### 2. 단계 작업
@@ -100,7 +113,7 @@ Task 1 전에 계획서를 충돌 스캔한다: 인터페이스를 공유하는 
 태스크의 장부 줄을 쓰기 전에 아래가 모두 참이어야 한다 — 이 세션의 증거로:
 
 - 브리프가 지목한 모든 테스트가 이 태스크에서 존재하고 실행됐으며 출력을 읽었다.
-- 태스크의 최종 테스트 실행이 통과했다 — `task-done`이 그 실행이며 명령과 결과를 장부 줄에 쓴다.
+- 태스크의 최종 테스트 실행이 통과했다 - `task-done`이 그 실행이며 명령, 종료 상태, 요약 줄, 로그 파일명을 장부 줄에 쓴다.
 - 브리프의 모든 `Expected:` 줄을 실제 출력과 비교했다.
 - 브리프의 모든 이탈에 `Ruling:` 줄이 장부에 있다.
 
@@ -109,18 +122,26 @@ Task 1 전에 계획서를 충돌 스캔한다: 인터페이스를 공유하는 
 
 ### 4. 태스크 완료
 
-이 스킬의 `scripts/task-done PLAN_FILE N BASE -- <test command>` 실행 (테스트 명령은
+실행 중인 작업 트리에서 절대 경로로 이 스킬의
+`bash scripts/task-done PLAN_FILE N BASE -- <test command>` 실행 (테스트 명령은
 브리프가 그 태스크 전체에 지목한 것). 테스트를 실행하고 전체 출력을 워크스페이스에
-보관하고 꼬리를 출력하고 — 통과했을 때만 장부에 완료 줄을 추가한다:
+보관하고 꼬리를 출력하고 - 통과했을 때만 장부에 완료 줄을 추가한다:
 
-`Task <N>: complete (commits <base7>..<head7>, tests: <command> → <result>)`
+`Task <N>: complete (commits <base7>..<head7>, tests: <command> → exit 0 — <last line> (log: task-<N>-tests.log))`
 
 실패한 실행은 아무것도 기록하지 않는다. 태스크는 미완이다. 기록되면 todo를 완료
 표시하고 다음 태스크로.
 
 ## 최종 리뷰
 
-`../subagent-driven-development/scripts/review-package PLAN_FILE MERGE_BASE HEAD`
+리뷰 패키지 전에 계획서의 마무리 섹션을 끝낸다. 마지막 태스크의 브리프는 그 뒤
+첫 계획 수준 제목에서 끝나므로 (`task-brief`가 이름을 밝힌다) 그 뒤 내용은 어떤
+브리프에도 없다. 그 섹션들을 읽고 지목한 모든 검사를 실행하며 각 `Expected:` 줄을
+비교한다. 실패는 패키지를 만들기 전에 실패한 단계처럼 고친다. 계획 작성 메모
+(셀프 리뷰, 실행 인계)는 단계가 아니다.
+
+실행 중인 작업 트리에서 절대 경로로
+`bash ../subagent-driven-development/scripts/review-package PLAN_FILE MERGE_BASE HEAD`
 (MERGE_BASE = 브랜치가 갈라진 커밋, 예: `git merge-base main HEAD`) 실행하고 출력된
 파일로 리뷰한다.
 
@@ -168,6 +189,7 @@ finishing-a-development-branch 스킬을 사용한다.
 
 | 변명 | 현실 |
 |------|------|
+| "구현하라고 했고 레포가 main에 있으니 main도 괜찮다" | 요청은 작업을 하라는 것이지 어디에 올리라는 것이 아니다. 먼저 브랜치를 만든다. 머지는 그들이 준비됐을 때 한다. |
 | "Task N이 뭔지 기억해" | 기억은 요약이다. 브리프에 정확한 값이 있다. 읽어라. |
 | "계획서 코드가 맞으니 테스트 실패 보는 건 건너뛰자" | 보지 않은 테스트 실패는 아무것도 증명하지 않는다. 하나의 단계다. 실행하라. |
 | "계획이 여기서 틀렸는데 그냥 옳은 대로 하자" | 옳은 대로 하고 판결을 장부에 기록한다. 기록 없는 이탈은 몰래 내린 결정이다. |

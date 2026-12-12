@@ -52,6 +52,7 @@ gemini·codex·claude 등 다른 모델을 쓰지 않고 Muse만으로 검증한
 ### 3. 판정 수신
 
 좌석 판정 정의역: `{APPROVE, ITERATE, REJECT, ERROR}`. 각 좌석은 단독 줄 `VERDICT: <값>`으로 판정을 낸다.
+코드펜스(```, ~~~) 안의 `VERDICT:` 줄은 인용한 글이라 세지 않는다. 판정 줄을 코드펜스로 감싼 답은 판정 줄이 없는 답이라 `ERROR`다.
 부재·중복·절단·파싱실패·거부 = ERROR. **ERROR = 좌석 유지 + APPROVE 차단 (드롭 금지).**
 
 

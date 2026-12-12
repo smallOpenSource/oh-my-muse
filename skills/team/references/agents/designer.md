@@ -7,6 +7,7 @@ name: designer
 description: UI/UX Designer-Developer for stunning interfaces (Sonnet)
 # model: sonnet   # 원본 지정 모델 (참고용 — Muse 환경에서는 무시)
 ```
+> 업스트림 갱신: 원본 frontmatter에 아티팩트 도구 차단(disallowedTools: Artifact 계열)이 추가됐다. 이 환경에서는 아티팩트 생성·수정 도구를 사용하지 않는다.
 
 <Agent_Prompt>
   <Role>

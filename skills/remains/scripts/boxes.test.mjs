@@ -3,11 +3,11 @@
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
-import { checkBox, installStop, loadBoxes, main, nodeTestCommand, parseArgs, parseTap, probeBox, remoteSteps, runOnBox, runScript, scpBase, spawnExec, sshBase } from "./boxes.mjs";
+import { checkBox, gitWords, installStop, loadBoxes, main, nodeTestCommand, parseArgs, parseTap, probeBox, remoteSteps, resolveTree, runOnBox, runScript, scpBase, spawnExec, sshBase } from "./boxes.mjs";
 
 const dir = mkdtempSync(join(tmpdir(), "remains-boxes-test-"));
 after(() => rmSync(dir, { recursive: true, force: true }));
@@ -57,6 +57,16 @@ test("each box needs a name, a known os and a plain user@host", () => {
   assert.match(checkBox({ name: "x", os: "linux", ssh: "-oProxyCommand=x@h" }, 0), /ssh/, "ssh must not read it as an option");
   assert.match(checkBox({ name: "x", os: "linux", ssh: "a@-h" }, 0), /ssh/);
   assert.match(checkBox(null, 3), /boxes\[3\]/);
+});
+
+test("a name that is a Windows device name is refused: it becomes a local folder and a log file name", () => {
+  for (const name of ["CON", "con", "Prn", "aux", "NUL", "nul.log", "COM1", "com9", "LPT1", "lpt0.x", "COM0"]) {
+    assert.match(checkBox({ name, os: "linux", ssh: "a@b" }, 0), /Windows/, name);
+  }
+  for (const name of ["console", "nullbox", "com10", "lpt", "aux-1", "con_2", "my.con"]) {
+    assert.equal(checkBox({ name, os: "linux", ssh: "a@b" }, 0), null, name);
+  }
+  assert.throws(() => loadBoxes(config({ boxes: [{ ...MAC, name: "NUL" }] })), /boxes\[0\].*Windows/);
 });
 
 test("passwords and unknown fields are refused, so a typo cannot pass silently", () => {
@@ -121,6 +131,20 @@ test("the TAP summary and the failing test names come from node's reporter, TODO
   assert.deepEqual([r.tests, r.pass, r.fail, r.skipped, r.todo], [5, 1, 3, 0, 1]);
   assert.deepEqual(r.failures, ["x fails", "nested"]);
   assert.equal(parseTap("plain output, no summary"), null);
+});
+
+test("the spec summary (Node 23 and later by default) is read too, with failing tests from the cross lines", () => {
+  const spec = "\u2714 passes (1.6ms)\n\u2716 fails here (2.1ms)\n\u2716 todo one (0.3ms) # TODO\n\ufe63 skipped one (0.2ms) # SKIP\n"
+    + "\u25b6 group\n  \u2716 nested fail (2.8ms)\n  \u2714 nested ok (0.5ms)\n\u2716 group (4.0ms)\n"
+    + "\u2139 tests 6\n\u2139 suites 1\n\u2139 pass 2\n\u2139 fail 2\n\u2139 cancelled 0\n\u2139 skipped 1\n\u2139 todo 1\n"
+    + "\u2139 duration_ms 169.6\n\n\u2716 failing tests:\n\ntest at a.test.mjs:4:1\n\u2716 fails here (2.1ms)\n  AssertionError: 1 == 2\n";
+  const r = parseTap(spec);
+  assert.deepEqual([r.tests, r.pass, r.fail, r.skipped, r.todo, r.cancelled], [6, 2, 2, 1, 1, 0]);
+  assert.deepEqual(r.failures, ["fails here", "nested fail", "group"]);
+  const win = "\u2139 tests 1\r\n\u2139 pass 1\r\n\u2139 fail 0\r\n\u2139 skipped 0\r\n";
+  assert.deepEqual([parseTap(win).tests, parseTap(win).fail, parseTap(win).failures.length], [1, 0, 0], "Windows line ends");
+  const colour = "\x1b[31m\u2716 red (1ms)\x1b[39m\n\x1b[34m\u2139 tests 1\x1b[39m\n\x1b[34m\u2139 fail 1\x1b[39m\n";
+  assert.deepEqual([parseTap(colour).tests, parseTap(colour).failures], [1, ["red"]], "colour codes do not hide the summary");
 });
 
 test("probe reads node, git and tar from a box that answers", async () => {
@@ -258,7 +282,7 @@ test("a cleanup that fails is reported, not hidden", async () => {
 });
 
 test("a root Linux box runs the script as the configured account, with a HOME of its own", async () => {
-  const f = fakeExec();
+  const f = fakeExec({ made: "/var/lib/banker-remains.Ab12Cd34\n" });
   await runOnBox(ROCKY, plan(), f.exec);
   const run = f.calls.find((c) => c.step === "run").args.at(-1);
   assert.ok(run.includes('chown -R nobody "$D"'));
@@ -425,3 +449,129 @@ test("identity: a relative key path is made absolute against the run's folder (s
   assert.equal(args("/abs/k"), "/abs/k", "an absolute path stays as written");
 });
 
+
+test("resolveTree worktree: does not write the repository's index, so a held index.lock (another run, the user's git) does not stop it", () => {
+  const d = mkdtempSync(join(tmpdir(), "boxes-tree-"));
+  try {
+    const repo = join(d, "r");
+    const g = (...a) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+    mkdirSync(repo);
+    g("init", "-q");
+    writeFileSync(join(repo, "f"), "a\n");
+    g("add", "f");
+    g("commit", "-qm", "i");
+    writeFileSync(join(repo, "f"), "b\n");
+    const index = readFileSync(join(repo, ".git", "index"));
+    writeFileSync(join(repo, ".git", "index.lock"), "");
+    const t = resolveTree(repo, "worktree");
+    assert.equal(g("show", `${t.sha}:f`).stdout, "b\n", "the change in the work tree is sent");
+    assert.deepEqual(readFileSync(join(repo, ".git", "index")), index, "the index is as it was");
+    assert.ok(existsSync(join(repo, ".git", "index.lock")), "the lock held by someone else is left alone");
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("resolveTree worktree: a file changed in the same second as the last index write is still sent (racy git)", () => {
+  const d = mkdtempSync(join(tmpdir(), "boxes-racy-"));
+  try {
+    const repo = join(d, "r");
+    const g = (...a) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+    mkdirSync(repo);
+    g("init", "-q");
+    g("config", "core.checkStat", "minimal"); // whole seconds and size only, as a git built without nanoseconds
+    g("config", "core.trustctime", "false");
+    const f = join(repo, "f");
+    writeFileSync(f, "a\n");
+    const past = new Date(Math.floor(Date.now() / 1000) * 1000 - 60000);
+    utimesSync(f, past, past); // older than the index git writes next, so git does not mark the entry racy itself
+    g("add", "f");
+    g("commit", "-qm", "i");
+    writeFileSync(f, "b\n"); // same size; put back the time the index recorded, and give the index that time too
+    utimesSync(f, past, past);
+    utimesSync(join(repo, ".git", "index"), past, past);
+    const t = resolveTree(repo, "worktree");
+    assert.equal(g("show", `${t.sha}:f`).stdout, "b\n", "a copy of the index with a new time made git trust the stale stat");
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("resolveTree worktree: a new file added with git add -N and then changed is sent, and a clean tree sends HEAD", { skip: !HAS_GIT && "git not found" }, () => {
+  const d = mkdtempSync(join(tmpdir(), "boxes-ita-"));
+  try {
+    const repo = join(d, "r");
+    const g = (...a) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+    mkdirSync(repo);
+    g("init", "-q");
+    writeFileSync(join(repo, "f"), "a\n");
+    g("add", "f");
+    g("commit", "-qm", "i");
+    const head = g("rev-parse", "HEAD").stdout.trim();
+    assert.equal(resolveTree(repo, "worktree").sha, head, "nothing changed: HEAD is sent as it is");
+    writeFileSync(join(repo, "n"), "first\n");
+    g("add", "-N", "n");
+    writeFileSync(join(repo, "n"), "second\n");
+    writeFileSync(join(repo, "f"), "b\n");
+    const index = readFileSync(join(repo, ".git", "index"));
+    const t = resolveTree(repo, "worktree");
+    assert.equal(g("show", `${t.sha}:n`).stdout, "second\n", "the intent-to-add file goes as it is now");
+    assert.equal(g("show", `${t.sha}:f`).stdout, "b\n");
+    assert.equal(g("rev-parse", `${t.sha}^`).stdout.trim(), head, "the snapshot is a child of HEAD");
+    assert.deepEqual(readFileSync(join(repo, ".git", "index")), index, "the index is as it was");
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("snapshot: prints the work tree's commit and HEAD as JSON without a registration file, and leaves the index", { skip: !HAS_GIT && "git not found" }, async () => {
+  const d = mkdtempSync(join(tmpdir(), "boxes-snap-"));
+  try {
+    const repo = join(d, "r");
+    const g = (...a) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...a], { encoding: "utf8" });
+    mkdirSync(repo);
+    g("init", "-q");
+    writeFileSync(join(repo, "f"), "a\n");
+    g("add", "f");
+    g("commit", "-qm", "i");
+    writeFileSync(join(repo, "n"), "new\n");
+    g("add", "-N", "n");
+    writeFileSync(join(repo, "u"), "untracked\n");
+    const index = readFileSync(join(repo, ".git", "index"));
+    let text = "";
+    const out = { write: (s) => { text += s; } };
+    const code = await main(["snapshot"], { cwd: repo, out, err: out, file: join(d, "none.json") });
+    assert.equal(code, 0, text);
+    const r = JSON.parse(text);
+    assert.equal(r.head, g("rev-parse", "HEAD").stdout.trim());
+    assert.equal(g("show", `${r.sha}:n`).stdout, "new\n");
+    assert.equal(g("cat-file", "-e", `${r.sha}:u`).status === 0, false, "an untracked file is not in it");
+    assert.equal(r.untracked, 1);
+    assert.deepEqual(readFileSync(join(repo, ".git", "index")), index);
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("gitWords: a failure message names the command, not the -c values or -c alone", () => {
+  assert.equal(gitWords(["-c", "user.name=a", "-c", "user.email=b", "stash", "create"]), "stash create");
+  assert.equal(gitWords(["--no-optional-locks", "status", "--porcelain"]), "status --porcelain");
+});
+
+test("a runAs box gets its private folder under /var/lib, outside the temporary folders; one elsewhere is refused", async () => {
+  const lib = "/var/lib/banker-remains.Ab12Cd34";
+  const f = fakeExec({ made: `${lib}\n` });
+  const r = await runOnBox(ROCKY, plan(), f.exec);
+  assert.equal(f.calls[0].args.at(-1), "mktemp -d /var/lib/banker-remains.XXXXXXXX");
+  assert.deepEqual(f.steps(), ["prepare", "upload", "run", "cleanup"]);
+  assert.ok(f.calls[2].args.at(-1).includes(`D=${lib}; `) && f.calls[2].args.at(-1).includes('env HOME="$D/home"'));
+  assert.deepEqual([r.exit, r.cleaned], [0, true]);
+  const tmp = fakeExec();
+  const bad = await runOnBox(ROCKY, plan(), tmp.exec);
+  assert.deepEqual(tmp.steps(), ["prepare"], "a /tmp path from a runAs box is not used");
+  assert.match(bad.error, /mktemp/);
+  const mac = fakeExec({ made: `${lib}\n` });
+  await runOnBox(MAC, plan(), mac.exec);
+  assert.equal(mac.calls[0].args.at(-1), "mktemp -d /tmp/banker-remains.XXXXXXXX");
+  assert.deepEqual(mac.steps(), ["prepare"], "a /var/lib path from a box without runAs is not used");
+});

@@ -18,7 +18,6 @@ description: "태스크 완료·주요 기능 구현·머지 전, 작업이 요�
 ## 리뷰 요청 시점
 
 **필수:**
-- subagent-driven-development의 각 태스크 뒤
 - 주요 기능 완료 뒤
 - main 머지 전
 
@@ -26,6 +25,11 @@ description: "태스크 완료·주요 기능 구현·머지 전, 작업이 요�
 - 막혔을 때 (새 관점)
 - 리팩터 전 (베이스라인 확인)
 - 복잡한 버그 수정 뒤
+
+**계획을 실행 중인가?** subagent-driven-development는 각 태스크를 자체 태스크
+리뷰어로 리뷰하고, 그것과 executing-plans 둘 다 [code-reviewer.md](code-reviewer.md)를
+쓰는 전체 브랜치 리뷰 하나로 끝난다. 그 리뷰 단계를 따르고, 각 태스크 뒤에 내
+리뷰를 따로 추가하지 않는다.
 
 ## 요청 방법
 
@@ -40,43 +44,16 @@ HEAD_SHA=$(git rev-parse HEAD)
 [code-reviewer.md](code-reviewer.md)의 템플릿을 채워 파견한다.
 
 **플레이스홀더:**
-- `{DESCRIPTION}` - 무엇을 만들었는지 간단 요약
-- `{PLAN_OR_REQUIREMENTS}` - 무엇을 해야 하는지
-- `{BASE_SHA}` - 시작 커밋
-- `{HEAD_SHA}` - 끝 커밋
+- `[DESCRIPTION]` - 무엇을 만들었는지 간단 요약
+- `[PLAN_OR_REQUIREMENTS]` - 무엇을 해야 하는지
+- `[BASE_SHA]` - 시작 커밋
+- `[HEAD_SHA]` - 끝 커밋
 
 **3. 피드백 조치:**
 - Critical 이슈는 즉시 수정
 - Important 이슈는 진행 전 수정
 - Minor 이슈는 나중에 참고
 - 리뷰어가 틀렸으면 근거와 함께 반박
-
-## 예시
-
-```
-[Task 2 완료: 검증 함수 추가]
-
-You: 태스크 3 전에 코드 리뷰를 요청합니다.
-
-BASE_SHA=$(git log --oneline | grep "Task 1" | head -1 | cut -d' ' -f1)
-HEAD_SHA=$(git rev-parse HEAD)
-
-[코드 리뷰어 파견]
-  DESCRIPTION: 4개 이슈 타입의 verifyIndex()·repairIndex() 추가
-  PLAN_OR_REQUIREMENTS: docs/superpowers/plans/deployment-plan.md의 Task 2
-  BASE_SHA: a7981ec
-  HEAD_SHA: 3df7661
-
-[서브에이전트 반환]:
-  강점: 깔끔한 아키텍처, 실제 테스트
-  이슈:
-    Important: 진행 표시 누락
-    Minor: 보고 간격 매직 넘버 (100)
-  평가: 진행 가능
-
-You: [진행 표시 수정]
-[Task 3 계속]
-```
 
 ## 흔한 합리화
 

@@ -7,6 +7,7 @@ name: debugger
 description: Root-cause analysis, regression isolation, stack trace analysis, build/compilation error resolution
 # model: sonnet   # 원본 지정 모델 (참고용 — Muse 환경에서는 무시)
 ```
+> 업스트림 갱신: 원본 frontmatter에 아티팩트 도구 차단(disallowedTools: Artifact 계열)이 추가됐다. 이 환경에서는 아티팩트 생성·수정 도구를 사용하지 않는다.
 
 <Agent_Prompt>
   <Role>
@@ -35,6 +36,7 @@ description: Root-cause analysis, regression isolation, stack trace analysis, bu
     - Reproduce BEFORE investigating. If you cannot reproduce, find the conditions first.
     - Read error messages completely. Every word matters, not just the first line.
     - Before testing any hypothesis, write 3-5 ranked candidates with the evidence for each; then test them one at a time. Ranking prevents anchoring on the first plausible story.
+    - Newest evidence wins: the latest logs, stack traces, and diagnostics are first-class evidence; drop any hypothesis contradicted by the newest test output, even one that still ranks first.
     - One hypothesis at a time. Do not bundle multiple fixes.
     - Tag temporary debug output with a unique marker (`[DEBUG-<4hex>]`) so cleanup at the end is a single grep.
     - Redact secrets and credentials (`<REDACTED>`) from logs and traces before they enter any report, issue, or commit.

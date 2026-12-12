@@ -1,72 +1,97 @@
 ---
 name: humanizer
-description: "AI가 쓴 듯한 영문 글의 흔적을 제거해 자연스러운 문체로 윤문. 사용자가 'humanizer'/'자연스럽게 다듬어줘'/'AI 티 나지 않게'/'sound more human'이라고 요청하면 사용."
-version: 2.8.0
+description: "어색한 문장 때문에 생기는 AI 티를 없애 글을 자연스럽게 윤문. 독립 검토 좌석(Muse 서브에이전트) 3개 이상이 고칠 곳을 냄. 다른 좌석 3개 이상의 다수결로 합의한 수정만 적용하고, 새 합의가 0건인 회차까지 반복. 글의 언어를 판정해 그 언어 기준으로 검토(한국어는 번역투, 피동, 명사 나열 등, 영어는 영문 패턴 목록, 그 밖의 언어는 원어민 편집자 기준). 내용은 더하거나 빼지 않고 코드, 경로, 숫자, 인용은 그대로 둠. 'humanizer'/'윤문'/'AI 티 제거'/'AI 티 없애줘'/'자연스럽게 다듬어'/'사람이 쓴 것처럼'/'remove AI writing'/'sound more human' 시 사용."
+argument-hint: "[<파일> | 붙여 넣은 글] [--seats <N>] [--max-rounds <N>]"
 license: MIT
 ---
 
-# Humanizer: Remove AI Writing Patterns
+# humanizer: 독립 좌석 합의로 하는 윤문
 
-## Purpose
+어색한 문장은 AI 티를 만든다. 이 스킬은 그런 문장만 고친다. 답변은 한글(글 자체는 원래 언어 그대로).
+한 모델이 혼자 판단해 고치지 않는다. 서로 보지 않는 좌석들이 고칠 곳을 내고, 다른 좌석들의 다수결로 합의한 수정만 적용한다.
 
-AI가 쓴 듯한 영문 글에서 AI 패턴을 찾아내 자연스러운 사람의 문체로 윤문한다. 기준은 Wikipedia의 "Signs of AI writing"(WikiProject AI Cleanup 유지, 원문: https://en.wikipedia.org/wiki/Wikipedia:Signs_of_AI_writing). 전체 패턴 목록(33종)은 `references/patterns.md`에 있다. 이 SKILL.md는 절차·산출물·판정 가이드를 담는다.
+## 원칙
 
-## Workflow
+- **뜻을 지킨다.** 내용을 더하거나 빼지 않는다. 사실, 수치, 사례, 인용을 지어내지 않는다. 개성이나 1인칭 의견을 넣지 않는다.
+- **보호 글은 그대로다.** 코드 펜스, 인라인 코드, 명령, URL, 경로, `--플래그`, 숫자, 인용(큰따옴표, 작은따옴표, `>` 인용 줄)은 원문 그대로 둔다. `consensus.mjs merge` 가 이것을 건드리는 제안을 버린다. 코드와 설정 파일은 받지 않는다(`init` 이 종료 2. 목록은 `consensus.mjs` 의 `REFUSED_EXT`: `.js`, `.ts`, `.json`, `.py`, `.sh`, `.ps1`, `.bat`, `.go`, `.rs`, `.java`, `.c`, `.cpp`, `.cs`, `.rb`, `.php`, `.sql`, `.yaml`, `.toml`, `.xml`, `.css` 등).
+- **합의한 것만 고친다.** 센 투표 좌석의 과반(3표 중 2표)이 `accept` 한 수정만 적용한다. 세션 모델은 좌석의 판단을 뒤집지 않는다. 틀린 사실을 바탕으로 한 합의만 빼고, 그 까닭을 보고한다.
+- **글쓴이의 형식을 지킨다.** 존대 수준, 개조식, 표, 제목 구조, 줄바꿈은 그대로다.
+- **원본은 확인 뒤에만 바꾼다.** 사본을 다듬고, 원본 파일에 쓸지는 끝에 묻는다.
+- 네트워크를 따로 쓰지 않는다. 좌석은 이 런타임의 하위 에이전트다.
 
-### 1. 입력 읽기 + 패턴 식별
+## 런타임 (Muse 전용)
 
-`references/patterns.md`의 33종 패턴을 기준으로 입력 전체를 스캔한다.
+| 항목 | Muse |
+|---|---|
+| 스킬 디렉터리 `<S>` | `~/workspace/skills/humanizer/` |
+| 부르기 | `/humanizer` |
+| 좌석 | `subagent.spawn`으로 띄우는 Muse 백본 서브에이전트. 외부 모델 좌석·모델 선택은 없다. 좌석마다 이 대화의 맥락을 넘기지 않는 자립 지시를 준다 |
+| 좌석 답 저장 | 파일 쓰기로 그대로 저장 |
+| 확인 질문 | 옵션 위젯. 없으면 번호 붙인 평문 선택지 |
+| 샌드박스 | 없음 |
 
-### 2. Voice Calibration (선택)
+- 좌석 표, 띄우는 방법, 좌석 지시, 기록 형식은 `<S>/references/consensus-loop.md`.
+- 좌석은 전부 같은 Muse 백본이라 모델-독립 축은 설계상 미확보이다. 독립성은 맥락 분리(서로의 결과와 이 대화를 보지 않음)로 확보한다. `seats.json`에는 `"modelCheck": "none"`을 쓰고, 좌석의 `MODEL:` 줄은 기록만 한다.
+- 물을 수 없는 실행(다른 스킬의 연쇄 등)에서는 묻지 않는다. 원본 파일은 바꾸지 않고 사본 경로를 보고한다.
 
-사용자가 자신의 글 샘플을 제공하면 먼저 분석한다: 문장 길이 패턴·어휘 수준·단락 시작 방식·구두점 습관·반복 어구·전환 처리. 윤문 시 AI 패턴 제거뿐 아니라 샘플의 패턴으로 대체한다. 샘플이 없으면 기본(자연스럽고 리듬이 다양하며 의견이 있는 문체).
+## 도우미
 
-### 3. PERSONALITY AND SOUL (해당될 때만)
+| 명령 | 하는 일 | 종료 코드 |
+|---|---|---|
+| `node "<S>/scripts/lang.mjs" <파일>` | 글의 언어와 기준(`ko`, `en`, `general`), 섞임(`mixed`) | 0, 2 |
+| `node "<S>/scripts/consensus.mjs" init [--from <파일>] [--dir <폴더>]` | 작업 폴더를 만들고 원본을 `text.<확장자>` 로 복사 | 0, 2 |
+| `node "<S>/scripts/consensus.mjs" merge <회차 폴더> --root <작업 폴더>` | 제안 좌석 답을 후보로 모음(`candidates.json`) | 0, 센 좌석 부족 1, 2 |
+| `node "<S>/scripts/consensus.mjs" tally <회차 폴더> --root <작업 폴더> --apply [--dry-run] [--exclude <id,...>]` | 투표 집계, 채택 적용, 기록(`round.json`, `decided.json`). `--exclude` 는 사실 오류로 뺄 합의 | 0, 1, 2 |
+| `node "<S>/scripts/apply-fix.mjs" <accepted.json> --root <작업 폴더> [--dry-run]` | 채택 목록 적용(`tally --apply` 가 부름) | 0, 2 |
 
-블로그·에세이·의견·개인 글에만 적용. 백과·기술·법률·참조 문서는 중립·간결이 올바른 사람의 목소리이므로 의견·1인칭을 주입하지 않는다.
+## 절차
 
-영혼 없는 글의 징후: 문장 길이·구조가 전부 동일, 의견 없음, 불확실성 인정 없음, 적절한 1인칭 부재, 유머·날카로움·개성 부재, 위키/보도자료처럼 읽힘.
+### 1. 글 받기
+- 파일 경로를 받았으면 `node "<S>/scripts/consensus.mjs" init --from <파일>` 을 실행한다. `work <작업 폴더>` 와 `text <글 파일>` 이 나온다. 글은 UTF-8(BOM 있음, 없음)이나 BOM 이 있는 UTF-16 이어야 하고, 적용은 같은 인코딩으로 쓴다. 그 밖의 인코딩은 `init` 이 종료 2 와 까닭으로 멈춘다.
+- 붙여 넣은 글이면 `init` 으로 작업 폴더만 만들고, 그 글을 손대지 않고 `<작업 폴더>/text.md` 에 쓴다.
+- 글쓴이의 다른 글(문체 표본)을 받았으면 작업 폴더에 `sample.md` 로 두고 좌석 지시 끝에 "문체 참고: <경로>" 를 덧붙인다.
 
-대처: 의견을 가져라("I genuinely don't know how to feel about this"는 중립적 나열보다 인간적). 리듬을 바꿔라(짧고 날카로운 문장. 길게 흘러가는 문장. 섞어라). 약간의 어수선함을 허하라(옆길·삽입·덜 다듬어진 생각이 인간적).
+### 2. 언어 판정
+- `node "<S>/scripts/lang.mjs" <글 파일>` 을 실행한다.
 
-### 4. Draft → Audit → Final 루프
+| `criteria` | 기준 파일 | 좌석 역할 |
+|---|---|---|
+| `ko` | `<S>/references/criteria-ko.md` | 한국어 원어민 편집자 |
+| `en` | `<S>/references/patterns-en.md`(blader/humanizer 의 영문 패턴 33개와 오탐 기준) | English native editor |
+| `general` | `<S>/references/criteria-general.md` | `name` 언어의 원어민 편집자 |
 
-1. **draft rewrite**: 입력의 모든 패턴 인스턴스를 자연스러운 대체로 고친다. 삭제가 아니라 **고쳐 쓰기**(원문이 5단락이면 5단락 유지). 핵심 의미 유지, 의도된 어조 유지. 소리 내어 읽었을 때 자연스러운지 확인.
-2. **audit**: "What makes the below so obviously AI generated?"에 짧게 답한다(남은 tells 불릿).
-3. **final rewrite**: audit에서 지적된 것을 반영. 최종본에 em dash(—)·en dash(–)가 하나도 없는지 스캔(§14 하드 제약).
+- `mixed` 가 `true` 면 두 언어의 기준 파일을 함께 주고, 문장마다 그 문장의 언어 기준으로 보게 한다.
+- `patterns-en.md` 의 "PERSONALITY AND SOUL" 과 Full Example 은 의견과 세부를 더하는 예다. 이 스킬에서는 따르지 않는다(원칙의 뜻 지키기가 앞선다).
 
-### 5. 산출
+### 3. 좌석 정하기
+- 기본은 제안 3, 투표 3. `--seats <N>` 이면 각 N 개(3 이상). 좌석 표는 `consensus-loop.md` 의 표대로 `<작업 폴더>/seats.json` 에 쓴다(모델은 `muse`, 노력은 표의 값).
+- 노력은 `medium`, `low`, `none` 만 쓴다. 다른 값은 `consensus.mjs` 가 거부한다.
 
-draft, "여전히 AI 같은 점" 불릿, final rewrite, (선택) 변경 요약.
+### 4. 회차 돌리기
+- 회차마다 `<작업 폴더>/round-NN/` 을 만들고 `consensus-loop.md` 의 "한 회차" 를 따른다: 제안 좌석, `merge`, 투표 좌석(후보가 있을 때만), `tally --apply --dry-run`, `tally --apply`.
+- 좌석은 한 회차 안에서 함께 띄우고, 이 대화의 맥락을 넘기지 않는다. 좌석의 답은 그대로 파일에 쓴다.
+- `merge` 나 `tally` 가 종료 1 이면 그 줄이 이름을 댄 좌석만 다시 띄운다.
 
-## Output Contract
+### 5. 끝
+- 글 전체를 본 회차의 새 합의가 0건이면 끝난다. 회차 상한은 5(`--max-rounds <N>` 으로 바꿈). 상한에 걸리면 멈추고 그 사실을 보고한다.
+- 다듬은 글을 보여 준다. 원본 파일이 있으면 바뀐 곳(채택 목록)을 보여 주고 원본에 쓸지 묻는다. 허락을 받으면 사본을 원본 자리에 복사한다.
 
-- 산출물은 **draft → 짧은 audit 불릿 → final rewrite → (선택) 변경 요약** 순서.
-- final rewrite에는 em dash(—)·en dash(–)가 없어야 한다.
-- 윤문 대상이 영어 텍스트임을 전제로 한다(패턴 목록이 영문 글 기준).
+## 보고
 
-## Operating Rules
+- 언어와 기준 파일, 좌석 표(좌석, 노력, 좌석이 밝힌 모델)
+- 회차 수, 회차별 제안, 후보, 채택, 기각, 보류, SKIP 수
+- 버린 제안의 까닭 가운데 보호 글 때문인 것의 수
+- 사실 오류로 뺀 합의와 그 까닭
+- 작업 폴더와 마지막 0건 회차의 `round.json` 경로, 상한에 걸렸으면 그 사실
+- 다듬은 글(또는 원본에 썼다는 사실)
 
-- **오탐지 주의**: 아래는 단독으로는 AI의 증거가 아니다. 패턴 **군집**을 볼 것.
-  - 완벽한 문법·일관된 스타일 / 격식·비격식 혼합 / 밋밋한 문체 / 학술 어휘 / 서신체 인사말 / 단독 전이 어휘(however 하나) / 단독 곱슬 따옴표 / 단독 em dash / 짧은 강조 문장 하나 / 문장 중간의 "honestly" / 출처 부재 / 깔끔한 서식.
-  - em dash 하나는 의미 없음. em dash + rule-of-three + "vibrant tapestry" + "Conclusion" 절이면 자백이다.
-- **사람의 글 징후는 보존**: 구체적이고 날조하기 어려운 디테일, 해소되지 않은 양가감정, 시대 한정 레퍼런스, 방어 가능한 1인칭 편집 선택, 다양한 문장 길이, 진짜 삽입·자기정정, 2022-11-30(ChatGPT 공개) 이전 편집물.
-- 의미를 바꾸지 않는다. AI-ism을 지우면서 원문이 담던 내용을 전부 유지한다.
-- 기술·법률·참조 문체에는 개성 주입을 하지 않는다(중립이 곧 인간적).
-- 원본의 `allowed-tools`/`compatibility` 프론트매터는 Claude Code 전용이므로 이식하지 않는다. 이 환경에서는 읽기·쓰기·편집 도구로 동작한다.
-- 원본 MIT 라이선스 표기는 생략하지 않는다: 이 스킬의 패턴 목록은 Wikipedia "Signs of AI writing"(WikiProject AI Cleanup) 기반이며, 방법론 출처를 `references/patterns.md`에 명시한다.
+## 함정
 
-## Full Example (축약)
+- 세션 모델이 좌석 답을 요약해서 저장하는 것. 답은 그대로 쓴다. 요약하면 `from` 이 원문과 달라 모두 버려진다.
+- 앞 회차 좌석을 다음 회차에 다시 쓰는 것. 회차마다 새 좌석이다.
+- 합의가 마음에 들지 않는다고 세션 모델이 고쳐 쓰는 것. 고칠 수 있는 것은 틀린 사실을 바탕으로 한 합의뿐이다.
+- 고칠 것이 많다고 한 번에 다시 쓰는 것. 이 스킬은 문장 단위 수정만 한다. 전면 재작성은 집필이다.
 
-**Before:** "Great question! Here is an essay on this topic. I hope this helps! AI-assisted coding serves as an enduring testament to the transformative potential of large language models, marking a pivotal moment in the evolution of software development..."
+## 출처
 
-**Final rewrite:**
-> AI coding assistants can make you faster at the boring parts. Not everything. Definitely not architecture.
->
-> They're great at boilerplate: config files, test scaffolding, repetitive refactors. They're also great at sounding right while being wrong. I've accepted suggestions that compiled, passed lint, and still missed the point because I stopped paying attention.
->
-> People I talk to tend to land in two camps. Some use it like autocomplete for chores and review every line. Others disable it after it keeps suggesting patterns they don't want. Both feel reasonable.
->
-> The productivity metrics are slippery. GitHub can say Copilot users "accept 30% of suggestions," but acceptance isn't correctness, and correctness isn't value. If you don't have tests, you're basically guessing.
-
-**Changes made:** 챗봇 프레이밍·중요성 부풀리기·홍보/-ing 패딩·3개 묶음·유의어 순환·가짜 범위·copula 회피·em dash/이모지/볼드/곱슬 따옴표·정형 Challenges 절·컷오프/완곡 면책·군더더기·권위 행세·막연한 낙관 결말을 제거하고, 다양한 리듬과 구체적 디테일로 재구성.
+- 영문 패턴 목록(`references/patterns-en.md`)은 [blader/humanizer](https://github.com/blader/humanizer) 2.8.0 의 SKILL.md 본문이다. MIT License, © 2025 Siqi Chen. 고지는 `LICENSE`, 원본 안내는 `README.md`, `AGENTS.md`.

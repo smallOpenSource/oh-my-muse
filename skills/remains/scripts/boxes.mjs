@@ -13,7 +13,7 @@
 // SIGTERM), what it started on the box is ended before the folder is removed; each box reports `cleaned`.
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, linkSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,8 +26,14 @@ const OSES = new Set(["linux", "darwin", "win32"]);
 const FIELDS = new Set(["name", "os", "ssh", "port", "identity", "path", "runAs"]);
 const SECRETISH = /pass|secret|token|credential/i;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+// A name is a local folder and a log file name. Windows opens a device for these, with any extension after them.
+const WIN_DEVICE = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
 const TARGET = /^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9.-]*$/;
-const REMOTE_DIR = /^\/tmp\/banker-remains\.[A-Za-z0-9]+$/;
+// Where a box's private folder goes. A runAs box gets one outside the temporary folders, so that the copy and the
+// run account's HOME inside it are not under /tmp: tools that refuse temporary folders (teamwork's Codex home check)
+// would refuse the tests' fixtures there. /var/lib is root's, so only a root login (runAs) makes one there.
+const dirBase = (b) => (b.runAs ? "/var/lib" : "/tmp");
+const remoteDir = (b) => new RegExp(`^${dirBase(b).replace(/\//g, "\\/")}\\/banker-remains\\.[A-Za-z0-9]+$`);
 // What ssh and scp print about the connection itself, as opposed to what the remote command prints.
 const SSH_ERR = /^(ssh|scp): |Connection (closed|refused|reset|timed out)|Host key verification failed|Permission denied \(|Could not resolve hostname|No route to host|Broken pipe/m;
 const UPLOAD_MS = 10 * 60 * 1000;
@@ -39,6 +45,7 @@ const USAGE = `usage:
   node boxes.mjs list
   node boxes.mjs probe [--box <name>]...
   node boxes.mjs run (--node-test | --cmd "<command>") [--ref <commit>|worktree] [--box <name>]... [--timeout <min>] [--out <dir>]
+  node boxes.mjs snapshot      지금 트리의 커밋(추적하는 파일, run --ref worktree 가 보내는 것)을 JSON 으로
 `;
 const EXAMPLE = { boxes: [
   { name: "macos", os: "darwin", ssh: "user@mac-host", path: ["/usr/local/bin"] },
@@ -69,6 +76,7 @@ function checkShape(b, where) {
 
 function checkRequired(b, where) {
   if (!NAME.test(String(b.name ?? ""))) return `${where}: name 은 영문이나 숫자로 시작하고 영문, 숫자, '.', '_', '-' 만 씁니다`;
+  if (WIN_DEVICE.test(b.name)) return `${where}: name ${b.name} 은 Windows 장치 이름(CON, PRN, AUX, NUL, COM0~9, LPT0~9)이라 폴더와 로그 파일 이름으로 쓸 수 없습니다`;
   if (!OSES.has(b.os)) return `${where}: os 는 linux, darwin, win32 중 하나입니다`;
   if (!TARGET.test(String(b.ssh ?? ""))) return `${where}: ssh 는 user@host 형식이고 영문이나 숫자로 시작합니다`;
   return null;
@@ -153,8 +161,8 @@ function winSteps(b, name) {
   };
 }
 
-// Linux and macOS work in the private folder `mktemp -d` made. A root login hands the run to runAs, with a
-// HOME of its own. Ending a run takes the process tree under the recorded id first, then the folder.
+// Linux and macOS work in the private folder `mktemp -d` made (under /tmp, or /var/lib for runAs). A root login
+// hands the run to runAs, with a HOME of its own inside that folder. Ending a run takes the process tree under the recorded id first, then the folder.
 function posixSteps(b, name, dir) {
   const go = b.runAs
     ? `mkdir -p "$D/home" && chown -R ${b.runAs} "$D" && runuser -u ${b.runAs} -- env HOME="$D/home" sh "$D/run.sh"`
@@ -177,13 +185,19 @@ export const remoteSteps = (b, name, dir) => (b.os === "win32" ? winSteps(b, nam
 
 const lastLine = (s) => String(s || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean).at(-1) || "";
 
-// node --test --test-reporter=tap: the summary lines and the names of failing tests (TODO tests left out),
-// or null without a summary.
+// node --test with the tap reporter (`# tests 5`) or the spec reporter, the default from Node 23 (`\u2139 tests 5`,
+// failing tests on `\u2716 <name> (<time>)` lines): the summary lines and the names of failing tests (TODO tests left
+// out), or null without a summary. Colour codes are dropped first, in case the command forces them.
 export function parseTap(text) {
-  const s = String(text || "");
-  if (!/^# tests \d+/m.test(s)) return null;
-  const n = (k) => Number((s.match(new RegExp(`^# ${k} (\\d+)`, "m")) || [])[1]);
-  const names = [...s.matchAll(/^\s*not ok \d+ - (.+?)\s*$/gm)].map((m) => m[1]).filter((t) => !/#\s*TODO\b/i.test(t));
+  const s = String(text || "").replace(/\x1b\[[0-9;]*m/g, "");
+  const mark = /^# tests \d+/m.test(s) ? "#" : /^\u2139 tests \d+/m.test(s) ? "\u2139" : null;
+  if (!mark) return null;
+  const n = (k) => Number((s.match(new RegExp(`^${mark} ${k} (\\d+)`, "m")) || [])[1]);
+  // [name, the text that may carry "# TODO"]
+  const found = mark === "#"
+    ? [...s.matchAll(/^\s*not ok \d+ - (.+?)\s*$/gm)].map((m) => [m[1], m[1]])
+    : [...s.matchAll(/^\s*\u2716 (.+?) \([\d.]+m?s\)(.*)$/gm)].map((m) => [m[1], m[2]]);
+  const names = found.filter(([, rest]) => !/#\s*TODO\b/i.test(rest)).map(([name]) => name);
   return { tests: n("tests"), pass: n("pass"), fail: n("fail"), skipped: n("skipped"), todo: n("todo"),
     cancelled: n("cancelled"), failures: [...new Set(names)].slice(0, 30) };
 }
@@ -227,10 +241,10 @@ const sshFailed = (r) => (r.status === null && !r.timedOut) || (r.status === 255
 
 async function makeDir(b, exec) {
   if (b.os === "win32") return { dir: null };
-  const r = await exec("ssh", [...sshBase(b), b.ssh, "mktemp -d /tmp/banker-remains.XXXXXXXX"], { timeoutMs: PROBE_MS });
+  const r = await exec("ssh", [...sshBase(b), b.ssh, `mktemp -d ${dirBase(b)}/banker-remains.XXXXXXXX`], { timeoutMs: PROBE_MS });
   const dir = String(r.stdout || "").trim();
   if (r.status !== 0) return { error: lastLine(r.stderr) || "ssh 실패" };
-  return REMOTE_DIR.test(dir) ? { dir } : { error: `mktemp -d 가 예상과 다른 경로를 냈습니다: ${dir.slice(0, 80)}` };
+  return remoteDir(b).test(dir) ? { dir } : { error: `mktemp -d 가 예상과 다른 경로를 냈습니다: ${dir.slice(0, 80)}` };
 }
 
 async function attempt(b, plan, exec, files, steps) {
@@ -265,22 +279,49 @@ export async function runOnBox(b, plan, exec) {
 
 // Started from the home folder with git -C: Windows looks for a program in the working folder first, so a git.exe
 // inside the folder worked on never runs.
-function git(cwd, args) {
-  const r = spawnSync("git", ["-C", resolve(cwd), ...args], { cwd: runDir(), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) throw new Error(`git ${args.filter((a) => !a.includes("=")).join(" ")} 실패: ${lastLine(r.stderr) || r.error?.message || ""}`);
+function git(cwd, args, env = process.env) {
+  const r = spawnSync("git", ["-C", resolve(cwd), ...args], { cwd: runDir(), env, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) throw new Error(`git ${gitWords(args)} 실패: ${lastLine(r.stderr) || r.error?.message || ""}`);
   return r.stdout;
 }
 
+// The command words for a message: global options (-c key=value, --no-optional-locks) are left out.
+export const gitWords = (args) => args.filter((a, i) => a !== "-c" && args[i - 1] !== "-c" && !a.startsWith("--no-optional-locks")).join(" ");
+
 // The commit to send. `worktree` is a commit object made from the tracked files as they are now
-// (git stash create: no stash entry, no change to the work tree). Untracked files are never sent.
-function resolveTree(repo, ref) {
-  const status = git(repo, ["status", "--porcelain", "--untracked-files=all"]).split("\n").filter(Boolean);
+// (add -u, write-tree and commit-tree on a copy of the index: no stash entry, no change to the work tree).
+// Untracked files are never sent. A new file added with `git add -N` is tracked and is sent as it is now:
+// `git stash create` refused such a tree ("not uptodate. Cannot merge"), so the snapshot no longer uses it.
+// No step writes the repository's index: status takes no optional lock, and the rest works on a copy of
+// the index (GIT_INDEX_FILE), so two runs at once, or a git command of the user's, do not meet on index.lock.
+export function resolveTree(repo, ref) {
+  const status = git(repo, ["--no-optional-locks", "status", "--porcelain", "--untracked-files=all"]).split("\n").filter(Boolean);
   const untracked = status.filter((l) => l.startsWith("??")).length;
   if (ref !== "worktree") {
     return { sha: git(repo, ["rev-parse", "--verify", `${ref}^{commit}`]).trim(), untracked, modified: status.length - untracked };
   }
-  const made = git(repo, ["-c", "user.name=banker-remains", "-c", "user.email=banker-remains@localhost", "stash", "create"]).trim();
-  return { sha: made || git(repo, ["rev-parse", "HEAD"]).trim(), untracked, modified: 0 };
+  const tmp = join(tmpdir(), `banker-remains-index-${randomBytes(8).toString("hex")}`);
+  mkdirSync(tmp, { mode: 0o700 });
+  try {
+    const index = resolve(repo, git(repo, ["rev-parse", "--git-path", "index"]).trim());
+    const copy = join(tmp, "index");
+    // 사본의 수정 시각을 원본과 같게 둔다. git 은 파일이 index 보다 늦게 바뀌었을 때만 내용을 다시 본다(racy-git).
+    // 지금 시각이 찍힌 사본이면, 마지막 index 쓰기와 같은 초에 같은 크기로 바뀐 파일을 바뀌지 않은 것으로 본다.
+    if (existsSync(index)) { copyFileSync(index, copy); const st = statSync(index); utimesSync(copy, st.atime, st.mtime); }
+    return { sha: snapshotCommit(repo, { ...process.env, GIT_INDEX_FILE: copy }), untracked, modified: 0 };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+// HEAD itself when nothing tracked differs from it, otherwise a new commit (child of HEAD) of the tracked files now.
+function snapshotCommit(repo, env) {
+  git(repo, ["add", "-u"], env);
+  const tree = git(repo, ["write-tree"], env).trim();
+  const head = git(repo, ["rev-parse", "HEAD"]).trim();
+  if (tree === git(repo, ["rev-parse", "HEAD^{tree}"]).trim()) return head;
+  const who = ["-c", "user.name=banker-remains", "-c", "user.email=banker-remains@localhost"];
+  return git(repo, [...who, "commit-tree", tree, "-p", head, "-m", "banker-remains worktree"], env).trim();
 }
 
 function testFiles(repo, sha) {
@@ -354,7 +395,7 @@ function checkArgs(a) {
 
 export function parseArgs(argv) {
   const [cmd, ...rest] = argv;
-  if (!["list", "probe", "run"].includes(cmd)) throw new Error("명령은 list, probe, run 중 하나입니다");
+  if (!["list", "probe", "run", "snapshot"].includes(cmd)) throw new Error("명령은 list, probe, run, snapshot 중 하나입니다");
   const a = { cmd, boxes: [], ref: "HEAD", nodeTest: false, command: null, timeoutMin: 20, out: null };
   for (let i = 0; i < rest.length; i++) i = takeOption(a, rest, i);
   return checkArgs(a);
@@ -409,6 +450,15 @@ async function runWithStop(boxes, a, deps, repo) {
   }
 }
 
+// The work tree as a commit, for a caller that needs a diff base with the user's uncommitted changes in it
+// (ultra-chain <base>). The repository's index, work tree and stash list stay as they are.
+function snapshot(d) {
+  const repo = git(d.cwd, ["rev-parse", "--show-toplevel"]).trim();
+  const { sha, untracked } = resolveTree(repo, "worktree");
+  d.out.write(`${JSON.stringify({ sha, head: git(repo, ["rev-parse", "HEAD"]).trim(), untracked })}\n`);
+  return 0;
+}
+
 const withDefaults = (d) => ({ file: configFile(), out: process.stdout, err: process.stderr, exec: spawnExec, cwd: process.cwd(), signals: process, ...d });
 
 // Exit 0: done and every box passed. 1: a box was unreachable, failed, timed out, ran no tests or was left
@@ -417,6 +467,7 @@ export async function main(argv, deps = {}) {
   const d = withDefaults(deps);
   try {
     const a = parseArgs(argv);
+    if (a.cmd === "snapshot") return snapshot(d);
     const reg = loadBoxes(d.file);
     if (a.cmd === "list") return list(reg, d.out, d.err);
     const boxes = pick(reg, a.boxes);
@@ -453,10 +504,8 @@ export function spawnExec(file, args, { timeoutMs = UPLOAD_MS } = {}) {
 }
 
 const isMain = () => {
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
+  // a path realpath cannot read is compared as given (resolve): answering false made the command exit 0 doing nothing.
+  const ranAs = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  return Boolean(process.argv[1]) && ranAs(process.argv[1]) === ranAs(fileURLToPath(import.meta.url));
 };
 if (isMain()) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

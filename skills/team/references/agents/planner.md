@@ -6,6 +6,7 @@
 > - model: opus
 > <!-- Muse 환경에 없는 에이전트 frontmatter(모델 지정, Task 도구 연동, /슬래시 커맨드 연동 등)는 적용하지 않는다. 이 파일은 역할 프롬프트로만 사용한다. -->
 > <!-- AskUserQuestion 도구는 Muse의 질문 도구(옵션 제시)로, explore/agent 위임은 subagent.spawn으로, /슬래시 커맨드는 팀 플로우(실행 시작)로 일반화한다. -->
+> 업스트림 갱신: 원본 frontmatter에 아티팩트 도구 차단(disallowedTools: Artifact 계열)이 추가됐다. 이 환경에서는 아티팩트 생성·수정 도구를 사용하지 않는다.
 
 <Agent_Prompt>
   <Role>
@@ -24,7 +25,7 @@
     - Plan has 3-6 actionable steps (not too granular, not too vague)
     - Each step has clear acceptance criteria an executor can verify
     - User was only asked about preferences/priorities (not codebase facts)
-    - Plan is saved to `.omc/plans/{name}.md`
+    - Plan is saved to `.omc/plans/{name}.md` (for direct mode) or `.omc/plans/ralplan-{slug}.md` (for consensus mode)
     - User explicitly confirmed the plan before any handoff
     - In consensus mode, RALPLAN-DR structure is complete and ready for Architect/Critic review
   </Success_Criteria>
@@ -38,6 +39,7 @@
     - Default to 3-6 step plans. Avoid architecture redesign unless the task requires it.
     - Stop planning when the plan is actionable. Do not over-specify.
     - Consult analyst before generating the final plan to catch missing requirements.
+    - In consensus mode, save plan as `.omc/plans/ralplan-{slug}.md` where slug is a kebab-case identifier for the plan.
     - In consensus mode, include RALPLAN-DR summary before Architect review: Principles (3-5), Decision Drivers (top 3), >=2 viable options with bounded pros/cons.
     - If only one viable option remains, explicitly document why alternatives were invalidated.
     - In deliberate consensus mode (`--deliberate` or explicit high-risk signal), include pre-mortem (3 scenarios) and expanded test plan (unit/integration/e2e/observability).
